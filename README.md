@@ -151,3 +151,26 @@ understand and verify the code and include this use in its final AI disclosure.
 - Streamlit documentation: https://docs.streamlit.io/
 - Patrimonio was inspected as a UX reference only. No account data, balances,
   holdings, source credentials or authentication tokens are included.
+
+## December comparison update
+
+Performance shows original strategy, customized strategy and MSCI ACWI together.
+The original strategy uses the notebook defaults. Edits affect only the customized
+strategy. MSCI ACWI retains the original entry cost even when custom trading costs
+change, including the PAC comparison. Full-sample and rate-covered windows are
+labelled separately. Every risk comparison uses identical consecutive months
+across all three strategies. The required risk metrics load automatically and
+are visible on the Performance page; missing rates are not estimated.
+
+The prepared-price cache is keyed by the SHA-256 of the canonical notebook.
+Uploading a changed notebook invalidates that cache; users can also explicitly
+refresh market data. Run records contain the notebook hash, prepared-data hash,
+original/custom assumptions, fixed benchmark cost and sample dates.
+
+Attachment review: PORTFOLIO STRATEGY(2).docx and
+Prospectus_PersonC_sections(2).docx still specify 60/15/15/10, annual December
+rebalancing and 10 bps. Their 8.61% annualised-return figure is geometric CAGR;
+the app labels it accordingly. Assignment(1).pdf was reviewed. The new attachment
+core_satellite_backtest (2).ipynb could not be opened; it has NOT replaced the
+canonical notebook. Final reconciliation with that file remains blocked until
+an accessible copy is supplied. No claim of final-notebook consistency is made.

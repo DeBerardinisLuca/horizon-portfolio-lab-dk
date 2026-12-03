@@ -16,7 +16,7 @@ import streamlit as st
 
 from content import FREQUENCIES, HOLDINGS, LIMITATIONS, MEMBERS, PROXIES
 from engine import (baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request,
-                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace)
+                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint)
 
 ROOT = Path(__file__).resolve().parent
 BLUE, RED, MUTED = "#033F85", "#E42313", "#607087"
@@ -25,7 +25,7 @@ st.markdown(f"<style>{(ROOT / 'styles.css').read_text()}</style>", unsafe_allow_
 
 
 @st.cache_data(show_spinner=False, ttl=86400)
-def market_data():
+def market_data(notebook_revision):
     prices, repairs = load_market_data()
     reconcile(prices)
     return prices, repairs, datetime.now(timezone.utc).isoformat(), data_fingerprint(prices)
@@ -258,67 +258,109 @@ def account_backup():
                 st.rerun()
 
 
-def results_page(result, prices):
-    st.markdown('<div class="eyebrow">Strategy history</div>', unsafe_allow_html=True)
+def results_page(comparison, prices):
+    st.markdown('<div class="eyebrow">Strategy comparison</div>', unsafe_allow_html=True)
     st.title("See the whole picture.")
-    st.markdown('<div class="intro">Compare the portfolio with MSCI ACWI. Historical comparisons use the same market window, EUR reporting and initial purchase-cost assumption.</div>', unsafe_allow_html=True)
-    if result is None:
-        st.info("Historical results will appear when the API download succeeds.")
+    st.markdown('<div class="intro">Compare your original allocation, your customized strategy and MSCI ACWI side by side.</div>', unsafe_allow_html=True)
+    if comparison is None:
+        st.info("Historical results will appear when market data is available.")
         return
-    st.subheader("Single initial investment")
-    st.caption("Historical portfolio and MSCI ACWI performance. Monthly contributions are shown separately below.")
-    st.caption("Indexed to 1 after the initial purchase. Absolute wealth and summary measures retain the purchase cost.")
+    original, custom = comparison.original, comparison.custom
+    same = custom.request == original.request
+    st.caption(f"Same historical sample: {prices.index[0]:%d %b %Y}–{prices.index[-1]:%d %b %Y} · EUR · one initial investment")
+    st.markdown(f'<span class="pill">Original strategy · fixed</span><span class="pill">Customized strategy · {"matches original" if same else "modified"}</span><span class="pill">MSCI ACWI · fixed benchmark</span>', unsafe_allow_html=True)
+    with st.expander("Compare strategy settings", expanded=not same):
+        rows = []
+        for i, holding in enumerate(HOLDINGS):
+            rows.append({"Setting": holding["short"], "Original strategy": pct(original.request["weights"][i],1), "Customized strategy": pct(custom.request["weights"][i],1), "MSCI ACWI":"—"})
+        rows += [
+            {"Setting":"Rebalancing", "Original strategy":frequency_name(original.request["frequency"]), "Customized strategy":frequency_name(custom.request["frequency"]), "MSCI ACWI":"Buy and hold"},
+            {"Setting":"Trading cost", "Original strategy":f"{original.request['cost_bps']:g} bps", "Customized strategy":f"{custom.request['cost_bps']:g} bps", "MSCI ACWI":f"{original.request['cost_bps']:g} bps at entry"}]
+        st.dataframe(pd.DataFrame(rows),hide_index=True,width="stretch")
+        st.caption("Changing your strategy leaves the original strategy and benchmark unchanged. They all use the same price history.")
+    st.subheader("Cumulative performance")
+    st.caption("All three series start at 1 after the initial purchase. Entry costs remain included in absolute wealth and reported measures.")
     with st.expander("Select chart period"):
-        a, b = st.columns(2)
+        a,b = st.columns(2)
         with a:
-            first = st.date_input("From", prices.index[0].date(), min_value=prices.index[0].date(), max_value=prices.index[-1].date(), key="chart_start")
+            first=st.date_input("From",prices.index[0].date(),min_value=prices.index[0].date(),max_value=prices.index[-1].date(),key="chart_start")
         with b:
-            last = st.date_input("To", prices.index[-1].date(), min_value=prices.index[0].date(), max_value=prices.index[-1].date(), key="chart_end")
-        st.caption("This control changes the displayed chart window. Full-sample statistics below keep the full historical sample.")
-    if first > last:
+            last=st.date_input("To",prices.index[-1].date(),min_value=prices.index[0].date(),max_value=prices.index[-1].date(),key="chart_end")
+        st.caption("Changes the chart window only. The comparison tables retain their explicitly labelled evaluation periods.")
+    if first>last:
         st.error("The chart start date must be on or before its end date.")
     else:
-        window = result.chart.loc[str(first):str(last)].rename(columns={"Portfolio": "Core-satellite portfolio", "Benchmark": "MSCI ACWI"})
-        if len(window) < 2:
-            st.info("Select a window containing at least two trading days.")
+        window=comparison.chart.loc[str(first):str(last)]
+        if len(window)>=2:
+            chart(window,"cumulative")
         else:
-            chart(window, "cumulative")
+            st.info("Select at least two trading days.")
     def restore_chart_window():
-        # A callback runs before widget creation on the next full rerun.
-        # Deleting keys after rendering lets the frontend restore stale dates.
-        st.session_state["chart_start"] = prices.index[0].date()
-        st.session_state["chart_end"] = prices.index[-1].date()
-
-    st.button("Show full period", on_click=restore_chart_window)
+        st.session_state["chart_start"]=prices.index[0].date()
+        st.session_state["chart_end"]=prices.index[-1].date()
+    st.button("Show full period",on_click=restore_chart_window)
     st.subheader("Full-sample comparison")
-    rows = []
-    for label, key, formatter in [
-        ("CAGR", "annualized return", pct),
-        ("Annualized volatility (monthly)", "annualized volatility (monthly)", pct),
-        ("Maximum drawdown", "max drawdown", pct),
-        ("Final value of €1", "final value of 1 EUR", lambda v: f"€{v:.4f}"),
-    ]:
-        rows.append({"Measure": label, "Portfolio": formatter(result.summary["Portfolio"][key]), "MSCI ACWI": formatter(result.summary["Benchmark"][key])})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption("CAGR measures geometric annual growth. Statistics cover the full historical sample and include modeled trading costs.")
-    st.metric("Annualized average return", pct(result.monthly["Portfolio"].mean() * 12), help="Arithmetic mean of monthly returns ×12. Different from CAGR.")
-    st.subheader("Rebalancing and trading costs")
-    a, b = st.columns(2)
-    with a:
-        st.metric("Average rebalance turnover", pct(result.summary["Portfolio"]["avg turnover"]))
-    with b:
-        st.metric("Trading-cost drag per €1,000", f"€{result.cost_drag * 1000:.2f}", help="Difference in final portfolio wealth relative to the same strategy with zero trading costs; includes compounding effects.")
-    st.write("The calendar rule restores target weights after they drift with returns. Trading costs apply to buys and sells.")
-    with st.expander("View the modeled trades"):
-        trades = result.trades.copy()
-        trades.index = trades.index.strftime("%Y-%m-%d")
-        trades["turnover"] = trades["turnover"].map(pct)
-        trades["cost"] = (trades["cost"] * 10000).map(lambda value: f"{value:.3f}")
-        trades.columns = ["Turnover", "Cost (bps of portfolio value)"]
-        st.dataframe(trades, width="stretch")
-    with st.expander("Returns used in this scenario"):
-        st.download_button("Download daily returns", result.daily.to_csv().encode(), "returns_daily.csv", "text/csv")
-        st.download_button("Download monthly returns", result.monthly.to_csv().encode(), "returns_monthly.csv", "text/csv")
+    rows=[{"Measure":"Annualized average return", **{name:pct(comparison.monthly[name].mean()*12) for name in comparison.monthly}}]
+    for label,key,formatter in [
+        ("CAGR","annualized return",pct),
+        ("Annualized volatility (monthly)","annualized volatility (monthly)",pct),
+        ("Maximum drawdown","max drawdown",pct),
+        ("Value of €1,000 initially invested","final value of 1 EUR",lambda v:f"€{v*1000:,.2f}")]:
+        rows.append({"Measure":label,"Original strategy":formatter(original.summary["Portfolio"][key]),
+                     "Customized strategy":formatter(custom.summary["Portfolio"][key]),"MSCI ACWI":formatter(original.summary["Benchmark"][key])})
+    st.dataframe(pd.DataFrame(rows),hide_index=True,width="stretch")
+    st.caption("Average return = monthly arithmetic mean ×12. CAGR = geometric annual growth. These are different measures.")
+    risk_comparison(comparison)
+    with st.expander("Rebalancing, costs and return downloads"):
+        records=[]
+        for name, result in [("Original strategy",original),("Customized strategy",custom)]:
+            records.append({"Strategy":name,"Rebalances":int(result.summary["Portfolio"]["rebalances"]),
+                            "Average turnover":pct(result.summary["Portfolio"]["avg turnover"]),
+                            "Cost drag per €1,000":f"€{result.cost_drag*1000:.2f}"})
+        st.dataframe(pd.DataFrame(records),hide_index=True,width="stretch")
+        st.caption("Turnover includes buys and sells. Cost drag compares each strategy with its own zero-cost version.")
+        st.download_button("Download comparison daily returns",comparison.daily.to_csv().encode(),"horizon_comparison_daily.csv","text/csv")
+        st.download_button("Download comparison monthly returns",comparison.monthly.to_csv().encode(),"horizon_comparison_monthly.csv","text/csv")
+
+
+def risk_comparison(comparison):
+    st.subheader("Sharpe, alpha, beta and information ratio")
+    try:
+        risk=compare_risk_metrics(comparison,euro_rates())
+    except Exception:
+        logging.getLogger(__name__).exception("EUR risk comparison failed")
+        st.info("EUR rate analysis is unavailable. Sharpe, alpha, beta and information ratio are not estimated from missing data.")
+        if st.button("Retry EUR rate download"):
+            euro_rates.clear()
+            st.rerun()
+        return
+    label="Full-sample risk measures" if risk.full_sample else "EUR rate-covered window"
+    st.caption(f"{label}: {risk.start:%b %Y}–{risk.end:%b %Y} · {risk.observations} months · identical dates for all three strategies.")
+    if not risk.full_sample:
+        st.info("The EUR rate series ends before the full backtest. The risk measures below apply only to the window shown above; no missing rate has been extended.")
+    cols=st.columns(4)
+    for col,name in zip(cols,["Sharpe ratio","Alpha (annualized)","Beta","Information ratio"]):
+        value=risk.metrics.loc[name,"Customized strategy"]
+        with col:
+            st.metric(name,pct(value) if name=="Alpha (annualized)" else f"{value:.3f}" if pd.notna(value) else "—")
+    st.caption("Cards show the customized strategy. The table compares all three on the same window.")
+    formatted=risk.metrics.copy().astype(object)
+    for measure in formatted.index:
+        formatted.loc[measure]=risk.metrics.loc[measure].map(lambda v:"—" if pd.isna(v) else pct(v) if measure in ("Annualized average return","Alpha (annualized)") else f"{v:.3f}")
+    st.dataframe(formatted,width="stretch")
+    with st.expander("Rolling risk · 60-month windows"):
+        if risk.beta.empty:
+            st.info("At least 60 consecutive rate-covered monthly observations are needed.")
+        else:
+            st.subheader("Rolling beta · 60 months")
+            chart(risk.beta,"rolling_beta")
+            st.subheader("Rolling alpha · annualized · 60 months")
+            chart(risk.alpha,"rolling_alpha",percent=True)
+    with st.expander("Risk measure assumptions"):
+        st.write("Sharpe uses monthly excess returns and is annualized ×√12. Alpha and beta use portfolio and benchmark excess returns; alpha is annualized ×12 and beta is not annualized. Information ratio uses active returns and is annualized ×√12. The benchmark’s information ratio against itself is undefined.")
+        st.write("EUR proxy: OECD/FRED 3-month euro-area interbank rate, annual percent ÷100 ÷12. This proxy includes bank credit risk. Missing monthly rates are never extrapolated.")
+        st.link_button("EUR rate source · OECD / FRED","https://fred.stlouisfed.org/series/IR3TIB01EZM156N")
+    st.download_button("Download risk comparison",risk.metrics.to_csv().encode(),"horizon_risk_comparison.csv","text/csv")
 
 
 @st.cache_data(show_spinner=False, ttl=86400)
@@ -348,43 +390,15 @@ def additional_charts(result, prices, request):
         initial=st.number_input("Initial investment (€)",min_value=0.,max_value=1e9,value=1000.,step=100.,format="%.2f")
     with b:
         monthly=st.number_input("Monthly investment (€)",min_value=0.,max_value=1e9,value=float(account_state()["monthly"]),step=10.,format="%.2f")
-    pac=simulate_contributions(prices,request,initial,monthly)
+    pac=simulate_contributions(prices,request,initial,monthly,benchmark_cost_bps=baseline()["cost_bps"])
     final=pac.iloc[-1]
     cols=st.columns(3)
     for col,label,value in zip(cols,["Total contributed","Portfolio value · PAC","MSCI ACWI value · PAC"],final[["Contributed","Portfolio","MSCI ACWI"]]):
         with col:
             st.metric(label,f"€{value:,.2f}")
     chart(pac,"pac_account")
-    st.caption("Historical account values, not forecasts. Payments arrive at month-end after that day’s return. Initial and scheduled rebalancing costs apply; monthly purchases assume no broker fee and fractional units. No taxes. Deposits are included in account values.")
+    st.caption("Historical account values, not forecasts. Payments arrive at month-end after that day’s return. Initial and scheduled rebalancing costs apply to the selected strategy; the benchmark retains its original entry cost. Monthly purchases assume no broker fee and fractional units. No taxes. Deposits are included in account values.")
     st.download_button("Download PAC account history",pac.to_csv().encode(),"horizon_pac_history.csv","text/csv")
-    with st.expander("Risk-adjusted analysis · 60-month windows"):
-        st.write("Rolling alpha and beta use monthly portfolio and benchmark returns in excess of a EUR short-term rate proxy.")
-        load = st.checkbox("Load EUR rate analysis", key="load_rates")
-        if load:
-            try:
-                rf=euro_rates()
-                periods=result.monthly.index.to_period("M")
-                common=result.monthly.index[(periods>=rf.index.min()) & (periods<=rf.index.max())]
-                if len(common)<60:
-                    raise ValueError("At least 60 matched monthly observations are needed.")
-                matched=result.monthly.loc[common]
-                _,_,rolling,stats=calculation_namespace()["investment_analytics"](result.daily,matched,result.wealth,rf)
-                st.caption(f"Rate-covered observations: {common[0]:%b %Y}–{common[-1]:%b %Y}. 60 consecutive months per point; missing rates are not carried forward. This window can be shorter than the full backtest.")
-                st.subheader("Rolling beta · 60 months")
-                chart(rolling[["Beta"]],"rolling_beta")
-                st.subheader("Rolling alpha · annualized · 60 months")
-                chart(rolling[["Alpha (annualized)"]],"rolling_alpha",percent=True)
-                display_stats = stats.copy().astype(object)
-                for measure in stats.index:
-                    display_stats.loc[measure] = stats.loc[measure].map(lambda v: "—" if pd.isna(v) else pct(v) if measure in ("Annualized average return", "Alpha (annualized)") else f"{v:.3f}")
-                st.dataframe(display_stats.rename(columns={"Benchmark":"MSCI ACWI"}),width="stretch")
-                st.caption("Measures in this table cover only the rate-covered window above. Arithmetic return and alpha are annualized ×12; Sharpe and information ratio ×√12; beta is not annualized.")
-                st.link_button("EUR rate source · OECD / FRED", "https://fred.stlouisfed.org/series/IR3TIB01EZM156N")
-                st.caption("Proxy: 3-month euro-area interbank rate, annual percent ÷100 ÷12. It includes bank credit risk and is an approximation to a risk-free return.")
-                st.download_button("Download covered-window risk measures",stats.to_csv().encode(),"horizon_covered_window_metrics.csv","text/csv")
-            except Exception as exc:
-                logging.getLogger(__name__).exception("EUR rate analysis failed")
-                st.info("EUR rate analysis is temporarily unavailable or lacks sufficient monthly coverage. No missing rate is estimated. You can retry later.")
     with st.expander("Chart data for your records"):
         st.download_button("Download drawdowns",drawdown.to_csv().encode(),"horizon_drawdowns.csv","text/csv")
         st.download_button("Download calendar returns",annual.to_csv().encode(),"horizon_calendar_returns.csv","text/csv")
@@ -441,7 +455,7 @@ def methodology_page(prices, repairs, fetched, fingerprint):
         if fingerprint:
             st.caption(f"Data retrieved (UTC): {fetched}")
             st.code(fingerprint, language=None)
-            manifest = {"group": "DK", "retrieved_utc": fetched, "data_sha256": fingerprint, "scenario": st.session_state["scenario"], "sample_start": str(prices.index[0].date()), "sample_end": str(prices.index[-1].date())}
+            manifest = {"group": "DK", "retrieved_utc": fetched, "data_sha256": fingerprint, "scenario": st.session_state["scenario"], "original_strategy": baseline(), "benchmark_cost_bps": baseline()["cost_bps"], "notebook_sha256": notebook_fingerprint(), "sample_start": str(prices.index[0].date()), "sample_end": str(prices.index[-1].date())}
             st.download_button("Download run record", json.dumps(manifest, indent=2).encode(), "horizon_run_record.json", "application/json")
         st.download_button("Download companion notebook", (ROOT / "Horizon_Companion.ipynb").read_bytes(), "Horizon_Companion.ipynb", "application/x-ipynb+json")
 
@@ -454,7 +468,7 @@ with st.container(key="navigation"):
     page = st.radio("Navigation", ["Portfolio", "Invest", "Performance", "Holdings"], horizontal=True, label_visibility="collapsed", key="investor_page")
 a, b, c = st.columns([2, 1, 1])
 with a:
-    st.caption(f"{frequency_name(request['frequency'])} rebalancing · 4 ETFs · EUR")
+    st.caption(f"{'Original strategy' if is_baseline else 'Customized strategy'} · {frequency_name(request['frequency'])} · {request['cost_bps']:g} bps · EUR")
 with b:
     if st.button("Strategy settings", width="stretch"):
         edit_assumptions()
@@ -466,13 +480,14 @@ with c:
                 del st.session_state[key]
         st.rerun()
 
-prices = result = None
+prices = result = comparison = None
 repairs, fetched, fingerprint = [], None, None
 if page == "Performance":
     try:
         with st.spinner("Loading historical market data…"):
-            prices, repairs, fetched, fingerprint = market_data()
-            result = evaluate_scenario(prices, request)
+            prices, repairs, fetched, fingerprint = market_data(notebook_fingerprint())
+            comparison = evaluate_comparison(prices, request)
+            result = comparison.custom
     except Exception:
         logging.getLogger(__name__).exception("Historical data initialization failed")
         st.warning("Historical market data is temporarily unavailable. Your portfolio and investment planner remain available.")
@@ -485,9 +500,17 @@ if page == "Portfolio":
 elif page == "Invest":
     invest_page(request)
 elif page == "Performance":
-    results_page(result, prices)
+    results_page(comparison, prices)
     if result is not None:
-        additional_charts(result, prices, request)
+        detail = st.radio("Strategy for detailed charts and PAC", ["Original strategy", "Customized strategy"], index=0 if is_baseline else 1, horizontal=True)
+        selected = comparison.original if detail == "Original strategy" else comparison.custom
+        st.caption(f"Detailed charts and PAC: {detail} · {frequency_name(selected.request['frequency'])} · {selected.request['cost_bps']:g} bps")
+        additional_charts(selected, prices, selected.request)
+        if st.button("Refresh market data"):
+            market_data.clear()
+            euro_rates.clear()
+            st.rerun()
+        st.caption(f"Market data retrieved {fetched[:19]} UTC · sample {prices.index[0]:%d %b %Y}–{prices.index[-1]:%d %b %Y}")
 else:
     holdings_page(None, request)
     account_backup()

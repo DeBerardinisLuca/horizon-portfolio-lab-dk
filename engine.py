@@ -115,15 +115,70 @@ def data_fingerprint(prices):
     return hashlib.sha256(prices.to_csv(float_format="%.12g").encode()).hexdigest()
 
 
+def notebook_fingerprint():
+    return hashlib.sha256(NOTEBOOK_PATH.read_bytes()).hexdigest()
+
+
+def evaluate_comparison(prices, request):
+    """Keep the original immutable and use one unchanged benchmark in all views.
+
+    Original strategy and benchmark retain notebook defaults. Only the customized
+    strategy changes. All three are evaluated on the same prepared API sample.
+    """
+    original = evaluate_scenario(prices, baseline())
+    custom = evaluate_scenario(prices, request)
+    # A custom cost assumption belongs to the custom strategy, not the comparator.
+    for attribute in ("daily", "monthly", "wealth", "chart"):
+        frame = getattr(custom, attribute).copy()
+        frame["Benchmark"] = getattr(original, attribute)["Benchmark"]
+        setattr(custom, attribute, frame)
+    custom.summary = {**custom.summary, "Benchmark": original.summary["Benchmark"].copy()}
+    def frame(attribute):
+        source, changed = getattr(original, attribute), getattr(custom, attribute)
+        return pd.DataFrame({"Original strategy": source["Portfolio"],
+                             "Customized strategy": changed["Portfolio"],
+                             "MSCI ACWI": source["Benchmark"]})
+    return SimpleNamespace(original=original, custom=custom,
+                           daily=frame("daily"), monthly=frame("monthly"),
+                           wealth=frame("wealth"), chart=frame("chart"))
+
+
+def compare_risk_metrics(comparison, risk_free):
+    """One common contiguous rate-covered sample for every reported risk metric."""
+    periods = comparison.monthly.index.to_period("M")
+    index = comparison.monthly.index[(periods >= risk_free.index.min()) & (periods <= risk_free.index.max())]
+    if len(index) < 2:
+        raise ValueError("Insufficient overlapping monthly EUR rate observations.")
+    if not pd.period_range(index[0], index[-1], freq="M").equals(index.to_period("M")):
+        raise ValueError("Monthly returns must have a consecutive calendar index.")
+    ns = calculation_namespace()
+    stats, betas, alphas = {}, {}, {}
+    for label, result in [("Original strategy", comparison.original), ("Customized strategy", comparison.custom)]:
+        _, _, rolling, measures = ns["investment_analytics"](
+            result.daily, result.monthly.loc[index], result.wealth, risk_free)
+        stats[label] = measures["Portfolio"]
+        betas[label] = rolling["Beta"]
+        alphas[label] = rolling["Alpha (annualized)"]
+    stats["MSCI ACWI"] = measures["Benchmark"]
+    return SimpleNamespace(metrics=pd.DataFrame(stats), beta=pd.DataFrame(betas),
+                           alpha=pd.DataFrame(alphas), start=index[0], end=index[-1],
+                           observations=len(index), full_sample=len(index) == len(periods))
+
+
 def contribution_plan(values, target, budget, fee=0):
     return calculation_namespace()["contribution_plan"](values, target, budget, fee)
 
 
-def simulate_contributions(prices, request, initial, monthly):
+def simulate_contributions(prices, request, initial, monthly, benchmark_cost_bps=None):
     request = validate_request(request)
     ns = calculation_namespace()
     weights = dict(zip(ns["WEIGHTS"], request["weights"]))
-    return ns["simulate_contributions"](prices, weights, request["frequency"], request["cost_bps"], initial, monthly)
+    result = ns["simulate_contributions"](prices, weights, request["frequency"], request["cost_bps"], initial, monthly)
+    if benchmark_cost_bps is not None and benchmark_cost_bps != request["cost_bps"]:
+        benchmark_request = validate_request({**request, "cost_bps": benchmark_cost_bps})
+        comparator = ns["simulate_contributions"](prices, weights, request["frequency"], benchmark_request["cost_bps"], initial, monthly)
+        result["MSCI ACWI"] = comparator["MSCI ACWI"]
+    return result
 
 
 def investment_analytics(result, risk_free=None):

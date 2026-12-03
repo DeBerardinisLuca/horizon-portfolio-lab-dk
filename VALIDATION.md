@@ -85,3 +85,16 @@ covered-window measures do not replace full-sample statistics in the report.
 - Main interface no longer contains the academic project introduction/footer.
 
 
+
+## Three-way comparison update — local verification
+
+- Fifteen offline tests passed. New tests verify original strategy and benchmark
+  invariance when custom weights/frequency/costs change, normalization of all
+  three cumulative series, PAC benchmark-cost parity and common-window risk
+  metrics. Missing interior rate observations are rejected.
+- Python compilation checks passed.
+- Word assumptions and assignment were read and checked. The newly attached
+  core_satellite_backtest (2).ipynb could not be opened. Existing calculations
+  remain unchanged; final reconciliation against that attachment is outstanding.
+- The Word CAGR/annualized arithmetic return naming mismatch remains a report
+  issue; the app preserves correct separate labels.
