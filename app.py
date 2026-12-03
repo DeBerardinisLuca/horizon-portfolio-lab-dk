@@ -86,7 +86,7 @@ def chart(frame, title, *, percent=False, area=False):
         hovermode="x unified", hoverlabel=dict(bgcolor="#fff", font_size=14),
         legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0),
         xaxis=dict(showgrid=False, zeroline=False, fixedrange=False),
-        yaxis=dict(gridcolor="#E7EDF5", zeroline=False, tickformat=".0%" if percent else ".1f"),
+        yaxis=dict(gridcolor="#E7EDF5", zeroline=False, tickformat=".0%" if percent else (",.0f" if title in ("pac_account", "account_history") else ".2f" if title == "rolling_beta" else ".1f")),
         dragmode="pan",
     )
     if area:
@@ -370,9 +370,14 @@ def additional_charts(result, prices, request):
                 matched=result.monthly.loc[common]
                 _,_,rolling,stats=calculation_namespace()["investment_analytics"](result.daily,matched,result.wealth,rf)
                 st.caption(f"Rate-covered observations: {common[0]:%b %Y}–{common[-1]:%b %Y}. 60 consecutive months per point; missing rates are not carried forward. This window can be shorter than the full backtest.")
+                st.subheader("Rolling beta · 60 months")
                 chart(rolling[["Beta"]],"rolling_beta")
+                st.subheader("Rolling alpha · annualized · 60 months")
                 chart(rolling[["Alpha (annualized)"]],"rolling_alpha",percent=True)
-                st.dataframe(stats,width="stretch")
+                display_stats = stats.copy().astype(object)
+                for measure in stats.index:
+                    display_stats.loc[measure] = stats.loc[measure].map(lambda v: "—" if pd.isna(v) else pct(v) if measure in ("Annualized average return", "Alpha (annualized)") else f"{v:.3f}")
+                st.dataframe(display_stats.rename(columns={"Benchmark":"MSCI ACWI"}),width="stretch")
                 st.caption("Measures in this table cover only the rate-covered window above. Arithmetic return and alpha are annualized ×12; Sharpe and information ratio ×√12; beta is not annualized.")
                 st.link_button("EUR rate source · OECD / FRED", "https://fred.stlouisfed.org/series/IR3TIB01EZM156N")
                 st.caption("Proxy: 3-month euro-area interbank rate, annual percent ÷100 ÷12. It includes bank credit risk and is an approximation to a risk-free return.")

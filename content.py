@@ -3,7 +3,7 @@
 HOLDINGS = [
     {"sleeve": "MSCI World", "short": "World", "role": "Core", "weight": .60,
      "fund": "Invesco MSCI World UCITS ETF Acc", "isin": "IE00B60SX394", "ter": .0005,
-     "description": "The developed-market core. The prospectus uses satellites to reduce reliance on US large companies."},
+     "description": "The developed-market core. The satellites reduce reliance on US large companies."},
     {"sleeve": "MSCI Emerging Markets", "short": "Emerging Markets", "role": "Satellite", "weight": .15,
      "fund": "Invesco MSCI Emerging Markets UCITS ETF Acc", "isin": "IE00B3DWVS88", "ter": .0009,
      "description": "Emerging-market equity exposure beyond the developed markets held in MSCI World."},

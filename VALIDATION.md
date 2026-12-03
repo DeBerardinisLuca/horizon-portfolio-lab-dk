@@ -63,5 +63,25 @@ reconciliation should use the group's final API retrieval.
 
 The appended EUR analysis is conditional on actual API rate coverage. Its
 covered-window measures do not replace full-sample statistics in the report.
-Live validation of the redesigned interface is recorded below after deployment.
+## Investor redesign — verified live, 3 December 2026
+
+- Published investor interface commit 7e458b9c9e86a4e3103b0cd7b4e3b7630ef1098b.
+- Balance entry and allocation comparison rendered correctly. A test account
+  of 700/100/100/100 EUR allocated a 100 EUR contribution as 0/50/50/0;
+  minimum additional capital without selling was 166.67 EUR.
+- All four investor views rendered. Backup download and 1MB JSON restore controls
+  rendered without API errors. Backup restore validation was checked offline;
+  a live restore round-trip has not been performed.
+- Lump-sum baseline unchanged: CAGR 8.61%, terminal 4.6422 vs 4.7531.
+- PAC with 1,000 EUR initially and 100 EUR per month displayed 23,300 contributed,
+  terminal portfolio 71,562.07 and benchmark 75,224.10 EUR.
+- Changing the monthly contribution to zero reproduced 4,642.23 portfolio and
+  4,753.11 benchmark EUR, agreeing with the initial-investment scenario.
+- Cumulative, drawdown, annual return, allocation drift and PAC charts rendered.
+- FRED API download succeeded. Rolling beta and alpha rendered on May 2008–Jan
+  2026 covered observations (60 months per point), explicitly a shorter sample.
+- Covered-window portfolio beta 0.975421, annual alpha 0.00133261, Sharpe 0.595521,
+  information ratio -0.0215401. These are not full-sample report measures.
+- Main interface no longer contains the academic project introduction/footer.
+
 
