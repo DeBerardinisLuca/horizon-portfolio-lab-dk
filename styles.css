@@ -40,6 +40,10 @@ p,li{font-size:1rem;line-height:1.65}
 .st-key-navigation [data-testid="stMarkdownContainer"] p{font-size:.9rem!important;font-weight:600}
 .st-key-navigation [data-baseweb="radio"]:has(input:checked){background:var(--ocean);color:white}
 .st-key-navigation [data-baseweb="radio"]:has(input:checked) p{color:white}
+.st-key-navigation [data-testid="stRadioOption"]{display:flex;align-items:center;min-height:44px;background:var(--pale);padding:.55rem .9rem;border-radius:8px;cursor:pointer}
+.st-key-navigation [data-testid="stRadioOption"]>div>div:first-child{display:none}
+.st-key-navigation [data-testid="stRadioOption"][data-selected="true"]{background:var(--ocean);color:white}
+.st-key-navigation [data-testid="stRadioOption"][data-selected="true"] p{color:white}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #65a2ed!important;outline-offset:3px}
 [data-testid="stExpander"]{border:1px solid var(--line);border-radius:10px;background:#fff;margin:.5rem 0}
 [data-testid="stAlert"]{border-radius:10px}
@@ -49,7 +53,10 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #65a2
  .allocation-card{min-height:135px;padding:.9rem .8rem}.allocation-card .name{font-size:.9rem}.allocation-card .weight{font-size:1.7rem}
  .st-key-navigation{position:fixed;bottom:0;left:0;right:0;z-index:1000;margin:0;padding:.6rem .5rem .85rem;background:#fffffff5;border-top:1px solid var(--line);border-bottom:0;box-shadow:0 -4px 20px #14243a08}
  .st-key-navigation [role="radiogroup"]{display:flex;justify-content:space-around;gap:.1rem;flex-wrap:nowrap}
- .st-key-navigation [data-baseweb="radio"]{padding:.5rem .6rem;margin:0}.st-key-navigation [data-testid="stMarkdownContainer"] p{font-size:.75rem!important}
+ .st-key-navigation [data-baseweb="radio"]{padding:.5rem .6rem;margin:0}
+ .st-key-navigation [data-testid="stRadioOption"]{padding:.5rem .3rem;justify-content:center;width:100%}
+ .st-key-navigation [role="radiogroup"]>div{flex:1;min-width:0}
+ .st-key-navigation [data-testid="stMarkdownContainer"] p{font-size:.875rem!important}
  [data-testid="stMetricValue"]{font-size:1.5rem}[data-testid="stMetric"]{padding:.85rem}
  .group-footer{font-size:.75rem}.horizon-line{margin-bottom:1.4rem}
 }

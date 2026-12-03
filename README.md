@@ -2,6 +2,10 @@
 
 NOVA SBE · 2270 Financial Modeling · Group DK
 
+App: https://horizon-portfolio-lab-dk.streamlit.app/
+
+Source: https://github.com/DeBerardinisLuca/horizon-portfolio-lab-dk
+
 A Streamlit interface around the group's supplied four-ETF notebook. The interface
 uses the reviewed Patrimonio patterns: compact metrics, expandable date controls,
 clear input/result separation, baseline reset, and bottom navigation on narrow

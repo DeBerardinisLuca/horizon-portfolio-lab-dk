@@ -163,10 +163,13 @@ def results_page(result, prices):
             st.info("Select a window containing at least two trading days.")
         else:
             chart(window, "cumulative")
-    if st.button("Show full period"):
-        st.session_state.pop("chart_start", None)
-        st.session_state.pop("chart_end", None)
-        st.rerun()
+    def restore_chart_window():
+        # A callback runs before widget creation on the next full rerun.
+        # Deleting keys after rendering lets the frontend restore stale dates.
+        st.session_state["chart_start"] = prices.index[0].date()
+        st.session_state["chart_end"] = prices.index[-1].date()
+
+    st.button("Show full period", on_click=restore_chart_window)
     st.subheader("Full-sample comparison")
     rows = []
     for label, key, formatter in [
@@ -177,7 +180,7 @@ def results_page(result, prices):
     ]:
         rows.append({"Measure": label, "Portfolio": formatter(result.summary["Portfolio"][key]), "MSCI ACWI": formatter(result.summary["Benchmark"][key])})
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption("CAGR is geometric annual growth. The app displays measures already computed in the supplied notebook; it does not invent the unfinished performance-analysis section.")
+    st.caption("CAGR measures geometric annual growth. All statistics above cover the full historical sample and include the modeled trading costs.")
     st.subheader("Rebalancing and trading costs")
     a, b = st.columns(2)
     with a:
@@ -239,6 +242,8 @@ def methodology_page(prices, repairs, fetched, fingerprint):
             st.write(body)
     with st.expander("Project and reproducibility"):
         st.write("**2270 Financial Modeling · Group DK**")
+        st.link_button("Open app source", "https://github.com/DeBerardinisLuca/horizon-portfolio-lab-dk")
+        st.link_button("Open live app", "https://horizon-portfolio-lab-dk.streamlit.app/")
         for member in MEMBERS:
             st.write(member)
         st.write("AI assistance: Codex was used to implement the app and adapt the interface. Financial logic is loaded directly from the supplied notebook. The group remains responsible for validating the results and updating its AI disclosure.")
@@ -278,7 +283,7 @@ try:
         result = evaluate_scenario(prices, request)
 except Exception:
     logging.getLogger(__name__).exception("Historical data initialization failed")
-    st.warning("The historical data could not be loaded. The strategy and methodology remain available; results are not replaced with sample or invented values.")
+    st.warning("Historical market data is temporarily unavailable. Holdings and methodology remain accessible. Please try the download again shortly.")
     if st.button("Retry data download"):
         market_data.clear()
         st.rerun()
