@@ -23,14 +23,20 @@ def notebook_source():
 
 
 def cell_text(index):
+    # Stable roles survive inserted tables and charts in new notebook versions.
+    if isinstance(index, str):
+        matches = [c for c in notebook_source()["cells"] if c.get("metadata", {}).get("horizon_role") == index]
+        if len(matches) != 1:
+            raise ValueError(f"Canonical notebook must contain exactly one {index} cell.")
+        return "".join(matches[0]["source"])
     return "".join(notebook_source()["cells"][index]["source"])
 
 
 def calculation_namespace():
     """Load exactly the original parameter and function definitions."""
     ns = {"np": np, "pd": pd}
-    exec(compile(cell_text(4), "notebook:parameters", "exec"), ns)
-    for index in (6, 7, 9, 18):
+    exec(compile(cell_text("parameters"), "notebook:parameters", "exec"), ns)
+    for index in ("download", "prepare", "strategy", "summary"):
         tree = ast.parse(cell_text(index))
         functions = ast.Module(
             body=[node for node in tree.body if isinstance(node, ast.FunctionDef)],
@@ -73,7 +79,7 @@ def load_market_data():
     import yfinance as yf
     ns = calculation_namespace()
     ns["yf"] = yf
-    for index in (6, 7):
+    for index in ("download", "prepare"):
         exec(compile(cell_text(index), f"notebook:data-{index}", "exec"), ns)
     prices = ns["prices"]
     if prices.empty or len(prices) < 3 or not np.isfinite(prices.to_numpy()).all():
@@ -117,6 +123,43 @@ def data_fingerprint(prices):
 
 def notebook_fingerprint():
     return hashlib.sha256(NOTEBOOK_PATH.read_bytes()).hexdigest()
+
+
+def client_holdings(descriptions):
+    """Use fund identities/fees from the current canonical notebook's table."""
+    tree = ast.parse(cell_text("holdings"))
+    rows = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "holdings_rows" for t in node.targets)]
+    if len(rows) != 1:
+        raise ValueError("Missing canonical client holdings table.")
+    by_sleeve = {h["sleeve"]: h for h in descriptions}
+    weights = calculation_namespace()["WEIGHTS"]
+    result = []
+    for role, sleeve, fund, isin, ter in rows[0]:
+        if sleeve not in by_sleeve or sleeve not in weights:
+            raise ValueError("The client fund table uses an unsupported sleeve.")
+        result.append({**by_sleeve[sleeve], "role": role, "fund": fund,
+                       "isin": isin, "ter": ter, "weight": weights[sleeve]})
+    if [h["sleeve"] for h in result] != list(weights):
+        raise ValueError("Client holdings must follow the configured sleeve order.")
+    return result
+
+
+def regional_exposure(request):
+    """Execute only the notebook's region-data assignments, without plot code."""
+    request = validate_request(request)
+    ns = calculation_namespace()
+    ns["WEIGHTS"] = dict(zip(ns["WEIGHTS"], request["weights"]))
+    allowed = {"US_SHARE", "EM_SHARE", "ptf_us", "ptf_em", "exposure"}
+    tree = ast.parse(cell_text("regions"))
+    selected = [node for node in tree.body if isinstance(node, ast.Assign)
+                and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in allowed]
+    exec(compile(ast.Module(body=selected, type_ignores=[]), "notebook:regional-data", "exec"), ns)
+    exposure = ns["exposure"]
+    if not np.allclose(exposure.sum(), 1) or (exposure.to_numpy() < 0).any():
+        raise ValueError("Invalid regional exposure assumptions.")
+    return exposure
 
 
 def evaluate_comparison(prices, request):
@@ -231,6 +274,6 @@ def reconcile(prices):
     """Run the notebook's own substantive consistency checks."""
     ns = calculation_namespace()
     ns.update(prices=prices)
-    exec(compile(cell_text(10), "notebook:baseline", "exec"), ns)
-    exec(compile(cell_text(12), "notebook:checks", "exec"), ns)
+    exec(compile(cell_text("baseline"), "notebook:baseline", "exec"), ns)
+    exec(compile(cell_text("checks"), "notebook:checks", "exec"), ns)
     return True
