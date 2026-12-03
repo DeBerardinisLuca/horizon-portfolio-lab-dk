@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from engine import baseline, calculation_namespace, evaluate_scenario, reconcile, validate_request, evaluate_comparison, compare_risk_metrics, simulate_contributions
+from engine import baseline, calculation_namespace, evaluate_scenario, reconcile, validate_request, evaluate_comparison, compare_risk_metrics, simulate_contributions, client_holdings, regional_exposure, cell_text
 
 
 class EngineContractTests(unittest.TestCase):
@@ -94,6 +94,21 @@ class EngineContractTests(unittest.TestCase):
             pd.testing.assert_series_equal(risk.metrics[name],expected["Portfolio"],check_names=False)
         with self.assertRaises(ValueError):
             compare_risk_metrics(comparison,rf.drop(rf.index[5]))
+
+    def test_latest_notebook_holdings_and_regional_exposure(self):
+        from content import HOLDINGS
+        rows=client_holdings(HOLDINGS)
+        self.assertEqual([h["isin"] for h in rows],[h["isin"] for h in HOLDINGS])
+        self.assertAlmostEqual(sum(h["weight"]*h["ter"] for h in rows),.000725)
+        exposure=regional_exposure(baseline())
+        self.assertAlmostEqual(exposure.loc["United States","Our portfolio"],.50047)
+        self.assertAlmostEqual(exposure.loc["Emerging markets","Our portfolio"],.15)
+        np.testing.assert_allclose(exposure.sum(),1.)
+        custom=regional_exposure({**baseline(),"weights":[.5,.25,.15,.1]})
+        self.assertAlmostEqual(custom.loc["United States","Our portfolio"],.4277)
+        pd.testing.assert_series_equal(exposure["MSCI ACWI\n(benchmark)"],custom["MSCI ACWI\n(benchmark)"])
+        self.assertIn("def run_backtest",cell_text("strategy"))
+        self.assertIn("def summary",cell_text("summary"))
 
     def test_allocation_validation(self):
         invalid = [[.6, .15, .15, .2], [-.1, .3, .3, .5], [float("nan"), .2, .3, .5], [.5, .5]]
