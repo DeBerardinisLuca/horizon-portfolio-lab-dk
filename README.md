@@ -6,7 +6,7 @@ App: https://horizon-portfolio-lab-dk.streamlit.app/
 
 Source: https://github.com/DeBerardinisLuca/horizon-portfolio-lab-dk
 
-A Streamlit interface around the group's supplied four-ETF notebook. The interface
+An investor-facing Streamlit dashboard around the group's supplied four-ETF strategy. The interface
 uses the reviewed Patrimonio patterns: compact metrics, expandable date controls,
 clear input/result separation, baseline reset, and bottom navigation on narrow
 screens. NOVA SBE's ocean blue and dawn red replace Patrimonio's colours.
@@ -51,35 +51,60 @@ The app's run record includes the retrieval time and a SHA-256 fingerprint of
 the prepared price frame. Yahoo can revise historical data; the final report,
 notebook and app must be checked against the same final retrieval before hand-in.
 
-## Content boundaries and remaining group work
+## Investor workflow
 
-This build displays only the existing notebook's CAGR, monthly-based volatility,
-maximum drawdown, final wealth, turnover, rebalances, trading costs and weight
-drift. CAGR is labelled correctly rather than presented as arithmetic average
-return. No PAC simulation, rolling alpha/beta, forecasts, extra investments,
-personal tax calculator or invented performance statistics are added.
+- **Portfolio:** enter the current EUR market values of the four client ETFs,
+  optional acquisition cost basis and a monthly contribution. The dashboard
+  displays actual entered balances; it never invents an account or converts the
+  strategy backtest into personal account history.
+- **Invest:** buy-only allocation of a chosen contribution, net of explicitly
+  entered purchase fees, towards the chosen target weights. The planner minimizes
+  squared euro target gaps, rounds purchases to cents, and does not place orders.
+  It also calculates the minimum additional capital needed to restore targets
+  without sales at unchanged market values.
+- **Performance:** original lump-sum comparison, drawdowns, calendar-year returns,
+  allocation drift, and a separate PAC comparison with equal benchmark cash flows.
+  PAC contributions arrive at month-end after the day's return; initial and
+  scheduled rebalance costs use the existing rule. Monthly purchases have zero
+  broker fees and assume fractional units. No tax modeling.
+- **Holdings:** client ETF metadata, current targets, fund fees and account backup.
 
-The supplied notebook is Part C, not a finished submission: it does not yet
-retrieve the EUR risk-free series or compute the required annualized arithmetic
-mean, Sharpe ratio, alpha, beta and information ratio. Person D's final section
-must be integrated into the canonical notebook before those appear in the app.
-The prospectus must be updated to exactly the same definitions and final run.
-The `summary` function's calendar-month volatility includes the initial purchase
-month, whereas the monthly output series folds the initial cost into the first
-full month. This original convention is preserved for current app/report parity;
-the group should choose one convention for its final performance section.
+Account balances and snapshots stay in the individual Streamlit session, outside
+shared caches. A JSON download/validated restore preserves them between sessions.
+There is no broker connection, user database, persistent login or trade execution.
+Daily snapshots are account values including cash flows, not calculated returns.
 
-The app avoids reproducing several overstrong draft claims: EUR quotation alone
-does not imply currency hedging; poor historical satellite performance does not
-prove absence of selection bias; retrospective data cleaning is distinct from
-information used by the allocation rule. Align the final prospectus wording.
+The original lump-sum calculations are unchanged. Investor planner/PAC/analytics
+functions are appended to both notebooks, and the engine extracts those exact
+functions. The companion now plots cumulative performance, weight drift,
+drawdowns, calendar-year returns, PAC account values and rolling 60-month
+alpha/beta. API failures never trigger synthetic app data.
 
-Client ETF names, ISINs and fees are transcribed from the supplied prospectus.
-They are not represented as a fresh independent fund-data verification.
+### EUR rate coverage and final reporting
 
-`Horizon_Companion.ipynb` remains self-contained for Colab and retrieves data via
-the API. `source_notebook.ipynb` must stay beside `engine.py` in the repository.
-No separate market data files are required or bundled.
+Optional EUR risk-adjusted analysis loads OECD/FRED series IR3TIB01EZM156N via
+its CSV API. Annual percent is divided by 100 and 12. This is a 3-month interbank
+proxy, with credit risk, rather than a perfectly riskless investment. Missing
+rates are never extrapolated. All months inside the selected covered window
+must be present. Rolling alpha/beta require 60 consecutive months.
+
+If rate coverage ends before the portfolio sample, risk measures and rolling
+charts are explicitly labelled with the shorter covered window. They must not
+be reported as full-sample Sharpe/alpha/beta/IR. The full-sample arithmetic mean
+return (monthly mean ×12) is now separate from CAGR. Sharpe uses excess returns;
+alpha is annualized ×12, beta is not; information ratio uses active returns and
+is annualized ×√12. Match the final report's chosen window and definitions.
+
+The original `summary` monthly-volatility convention includes the initial purchase
+month, whereas the monthly output folds that cost into the first full month.
+Original summaries are preserved for baseline report parity; the additional
+risk measures use the explicit monthly output. The group should settle this
+convention for the final report. A fresh Colab end-to-end run and final report
+reconciliation remain required before submission.
+
+Client ETF names, ISINs and fees are transcribed from the supplied prospectus,
+not represented as a fresh independent fund-data verification. No extra ETF,
+speculative sleeve, live forecast or personal tax calculator is introduced.
 
 ## Checks
 
@@ -92,7 +117,10 @@ Offline tests use a deterministic synthetic market path **only in tests**. They
 verify agreement with the original notebook across every supported frequency
 and several cost levels, retained initial costs, exact chart normalization,
 monthly compounding, calendar dates, past-return independence from future prices,
-and invalid inputs. Synthetic prices are never served to the app.
+and invalid inputs. Investor tests also check exact buy-only corrections, cents
+and fee conservation, zero targets, PAC cash-flow timing, PAC/lump-sum parity,
+known excess-return alpha/beta, missing-rate rejection and backup validation.
+Synthetic prices are never served to the app.
 
 ## Deploy to Streamlit Community Cloud
 
@@ -101,7 +129,8 @@ and invalid inputs. Synthetic prices are never served to the app.
    personal Patrimonio data.
 2. In Streamlit Community Cloud, select that repository and `app.py`.
 3. Use Python 3.12. Dependencies install from `requirements.txt`.
-4. Open all four views; change weights/frequency/costs; verify reset and errors;
+4. Open all four views; test balance entry and contribution planning; change
+   weights/frequency/costs; verify reset and errors;
    compare the baseline against a fresh run of `Horizon_Companion.ipynb`.
 5. Add the accessible Streamlit app URL and GitHub source URL to the final
    prospectus and notebook. Neither URL is fabricated in this source package.

@@ -15,11 +15,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from content import FREQUENCIES, HOLDINGS, LIMITATIONS, MEMBERS, PROXIES
-from engine import baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request
+from engine import (baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request,
+                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace)
 
 ROOT = Path(__file__).resolve().parent
 BLUE, RED, MUTED = "#033F85", "#E42313", "#607087"
-st.set_page_config(page_title="Horizon | Portfolio Lab", page_icon="◒", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Horizon | Your portfolio", page_icon="◒", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(f"<style>{(ROOT / 'styles.css').read_text()}</style>", unsafe_allow_html=True)
 
 
@@ -42,9 +43,9 @@ def frequency_name(code):
     return next(name for name, value in FREQUENCIES.items() if value == code)
 
 
-@st.dialog("Explore your assumptions", width="large")
+@st.dialog("Strategy settings", width="large")
 def edit_assumptions():
-    st.write("Change the portfolio weights, the calendar rule or the trading-cost assumption. The sample and benchmark stay the same.")
+    st.write("Set your target mix and rebalancing schedule. These settings also apply to historical comparisons.")
     current = st.session_state["scenario"]
     with st.form("scenario_form"):
         st.markdown("**Target allocation**")
@@ -58,9 +59,9 @@ def edit_assumptions():
             options = list(FREQUENCIES)
             freq = st.selectbox("Rebalancing", options, index=options.index(frequency_name(current["frequency"])), key="edit_frequency")
         with b:
-            cost = st.number_input("Trading cost (basis points)", min_value=0., max_value=100., value=float(current["cost_bps"]), step=1., help="10 bps = 0.10% of the value traded. The notebook charges the initial purchase to both the portfolio and benchmark.", key="edit_cost")
+            cost = st.number_input("Trading cost (basis points)", min_value=0., max_value=100., value=float(current["cost_bps"]), step=1., help="10 bps = 0.10% of the value traded. Historical comparisons charge the initial purchase to both the portfolio and benchmark.", key="edit_cost")
         st.caption("Weights must total 100%. These are target weights; they drift between rebalancing dates.")
-        if st.form_submit_button("Apply assumptions", type="primary", use_container_width=True):
+        if st.form_submit_button("Save strategy", type="primary", width="stretch"):
             try:
                 st.session_state["scenario"] = validate_request({"weights": [w / 100 for w in weights], "frequency": FREQUENCIES[freq], "cost_bps": cost})
             except (TypeError, ValueError) as exc:
@@ -90,7 +91,7 @@ def chart(frame, title, *, percent=False, area=False):
     )
     if area:
         fig.update_yaxes(range=[0, 1])
-    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "scrollZoom": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"]}, key=f"plot_{title}")
+    st.plotly_chart(fig, width="stretch", config={"displaylogo": False, "scrollZoom": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"]}, key=f"plot_{title}")
 
 
 def allocations(request):
@@ -107,9 +108,9 @@ def metrics(result):
     s = result.summary["Portfolio"]
     rows = [
         ("CAGR", pct(s["annualized return"]), "Geometric annual growth over the sample, after modeled trading costs. This is different from the annualized arithmetic average return."),
-        ("Monthly volatility · annualized", pct(s["annualized volatility (monthly)"]), "Standard deviation of calendar-month compounded returns × √12, using the original notebook's summary function."),
-        ("Maximum drawdown", pct(s["max drawdown"]), "Largest peak-to-trough fall in the notebook's daily net wealth series."),
-        ("Rebalances", str(int(s["rebalances"])), "Scheduled rebalances after the initial purchase. The final sample day is excluded, as in the notebook."),
+        ("Monthly volatility · annualized", pct(s["annualized volatility (monthly)"]), "Standard deviation of calendar-month compounded returns × √12, across the historical sample."),
+        ("Maximum drawdown", pct(s["max drawdown"]), "Largest peak-to-trough fall in the daily net wealth series."),
+        ("Rebalances", str(int(s["rebalances"])), "Scheduled rebalances after the initial purchase. The final sample day is excluded, from the trade count."),
     ]
     for start in (0, 2):
         columns = st.columns(2)
@@ -118,35 +119,154 @@ def metrics(result):
                 st.metric(label, value, help=help_text)
 
 
-def overview(result, request):
-    st.markdown('<div class="eyebrow">A global core. Three deliberate tilts.</div>', unsafe_allow_html=True)
-    st.title("A clearer view of your portfolio.")
-    st.markdown('<div class="intro">Explore a simple, long-term equity strategy. Understand what it holds, how it is managed and how it compares with one global fund.</div>', unsafe_allow_html=True)
-    st.markdown('<span class="pill">100% equity</span><span class="pill">4 ETF sleeves</span><span class="pill">EUR reporting</span>', unsafe_allow_html=True)
+def account_state():
+    return st.session_state.setdefault("account", {"schema": 1, "values": [0., 0., 0., 0.], "cost_basis": None, "monthly": 100., "snapshots": [], "updated": None})
+
+
+@st.dialog("Update your portfolio", width="large")
+def update_balances():
+    account = account_state()
+    st.write("Enter the current EUR market value shown by your broker for each ETF.")
+    with st.form("balances_form"):
+        cols = st.columns(2)
+        values = []
+        for i, h in enumerate(HOLDINGS):
+            with cols[i % 2]:
+                values.append(st.number_input(f"{h['short']} balance (€)", min_value=0., max_value=1e12, value=float(account["values"][i]), step=10., format="%.2f"))
+        known_cost = st.checkbox("I know the cost basis of my current holdings", value=account["cost_basis"] is not None)
+        cost = st.number_input("Cost basis (€)", min_value=0., max_value=1e12, value=float(account["cost_basis"] or 0), step=10., help="Acquisition cost of the units you still own, including purchase fees. Used only for unrealized gain/loss.")
+        monthly = st.number_input("Monthly contribution (€)", min_value=0., max_value=1e9, value=float(account["monthly"]), step=10., format="%.2f")
+        if st.form_submit_button("Save balances", type="primary", width="stretch"):
+            today = datetime.now(timezone.utc).date().isoformat()
+            account.update(values=values, cost_basis=cost if known_cost else None, monthly=monthly, updated=today)
+            history = [s for s in account["snapshots"] if s["date"] != today]
+            history.append({"date": today, "values": values})
+            account["snapshots"] = sorted(history, key=lambda x: x["date"])
+            st.rerun()
+
+
+def allocation_comparison(current, target, after=None):
+    names = [h["short"] for h in HOLDINGS]
+    fig = go.Figure()
+    for label, values, color in [("Current", current, "#A4B7D1"), ("Target", target, BLUE), ("After contribution", after, RED)]:
+        if values is not None:
+            fig.add_bar(name=label, x=names, y=values, marker_color=color)
+    fig.update_layout(height=310, barmode="group", paper_bgcolor="white", plot_bgcolor="white", margin=dict(l=10,r=10,t=35,b=10),
+                      font=dict(family="Open Sans, Arial",color="#14243A"), legend=dict(orientation="h",y=1.15),
+                      yaxis=dict(tickformat=".0%",gridcolor="#E7EDF5"), xaxis=dict(showgrid=False))
+    st.plotly_chart(fig, width="stretch", config={"displaylogo":False}, key="allocation_comparison")
+
+
+def purchase_table(plan):
+    return pd.DataFrame({"ETF": [h["short"] for h in HOLDINGS], "Buy (€)": plan["buys"],
+                         "After (€)": plan["after"], "After (%)": plan["after_weights"] * 100})
+
+
+def overview(request):
+    account = account_state()
+    total = sum(account["values"])
+    plan = contribution_plan(account["values"], request["weights"], account["monthly"])
+    st.markdown('<div class="eyebrow">Your portfolio</div>', unsafe_allow_html=True)
+    st.title("A clear view. A steady plan.")
+    st.markdown(f'<div class="hero-stat"><div class="label">Portfolio value</div><div class="number">€{number(total)}</div><div class="footnote">{"Balances updated " + escape(account["updated"]) if account["updated"] else "Add your ETF balances to get started"} · EUR</div></div>', unsafe_allow_html=True)
+    cols = st.columns(3)
+    with cols[0]:
+        basis = account["cost_basis"]
+        st.metric("Unrealized gain / loss", f"€{total - basis:+,.2f}" if basis is not None else "—", help="Current market value minus the cost basis you entered. Excludes realized gains, distributions and taxes.")
+    with cols[1]:
+        st.metric("Monthly contribution", f"€{number(account['monthly'], 0)}")
+    with cols[2]:
+        gap = max(abs(a - b) for a,b in zip(plan["current_weights"], request["weights"]))
+        st.metric("Largest allocation gap", f"{gap * 100:.1f} pp" if total else "—", help="Largest absolute difference between a current ETF weight and its target.")
+    if st.button("Update balances", type="primary", width="stretch"):
+        update_balances()
+    st.caption("Manual balances · saved for this session. Keep a backup from Holdings to restore them later.")
     st.markdown('<div class="horizon-line" aria-hidden="true"></div>', unsafe_allow_html=True)
-    left, right = st.columns([1.1, 1], gap="large")
+    left, right = st.columns([1.2, 1], gap="large")
     with left:
-        st.subheader("Built for the long horizon")
-        st.write("The draft prospectus describes an 18-year-old beginner investing small monthly amounts, with decades ahead and a preference for a low-cost, easy-to-follow strategy.")
-        st.write("The World core is complemented by emerging markets, Europe and small caps. The allocation deliberately reduces dependence on US large companies compared with a market-weighted global portfolio.")
-        st.markdown('<div class="quiet-note">The historical simulation starts with a single investment. Monthly contributions are not modeled.</div>', unsafe_allow_html=True)
+        st.subheader("Your allocation")
+        if total:
+            allocation_comparison(plan["current_weights"], request["weights"])
+        else:
+            st.write("Your target mix")
+            allocations(request)
     with right:
-        allocations(request)
-    if result is not None:
-        terminal = result.wealth["Portfolio"].iloc[-1] * 1000
-        benchmark = result.wealth["Benchmark"].iloc[-1] * 1000
-        st.markdown(f'<div class="hero-stat"><div class="label">€1,000 invested at the start of the sample</div><div class="number">€{number(terminal, 0)}</div><div class="footnote">ACWI benchmark: €{number(benchmark, 0)} · net of modeled trading costs · historical simulation</div></div>', unsafe_allow_html=True)
-        metrics(result)
+        st.subheader("Your next contribution")
+        st.write(f"How to invest **€{account['monthly']:,.2f}** towards your target mix.")
+        for h, amount in zip(HOLDINGS, plan["buys"]):
+            st.markdown(f'<div class="purchase-row"><span>{h["short"]}</span><strong>€{amount:,.2f}</strong></div>', unsafe_allow_html=True)
+        st.caption("New money goes towards underweight ETFs. No sales or orders are placed.")
+    if len(account["snapshots"]) > 1:
+        st.subheader("Your recorded portfolio value")
+        history = pd.DataFrame({"Date": [s["date"] for s in account["snapshots"]], "Portfolio value (€)": [sum(s["values"]) for s in account["snapshots"]]}).set_index("Date")
+        chart(history, "account_history")
+        st.caption("Saved balance snapshots include deposits and withdrawals; this is account value, not an investment return.")
+
+
+def invest_page(request):
+    account = account_state()
+    st.markdown('<div class="eyebrow">Put new money to work</div>', unsafe_allow_html=True)
+    st.title("Plan your next investment.")
+    st.write("Choose a contribution. See which ETFs bring your portfolio closer to your target allocation.")
+    a,b = st.columns(2)
+    with a:
+        budget = st.number_input("Contribution (€)", min_value=0., max_value=1e9, value=float(account["monthly"]), step=10., format="%.2f", key="purchase_budget")
+    with b:
+        fee = st.number_input("Total purchase fees (€)", min_value=0., max_value=1e6, value=0., step=.5, format="%.2f", help="Fees for the proposed purchases combined. Deducted from your contribution before allocation.")
+    if fee > budget:
+        st.error("Your contribution must cover the purchase fees.")
+        return
+    plan = contribution_plan(account["values"], request["weights"], budget, fee)
+    cols = st.columns(3)
+    for col,label,value in zip(cols,["To invest", "Purchase fees", "Portfolio after contribution"], [plan["investable"],fee,sum(plan["after"]) ]):
+        with col:
+            st.metric(label, f"€{value:,.2f}")
+    table = purchase_table(plan)
+    st.subheader("Suggested purchases")
+    st.dataframe(table, hide_index=True, width="stretch", column_config={"Buy (€)":st.column_config.NumberColumn(format="€%.2f"),"After (€)":st.column_config.NumberColumn(format="€%.2f"),"After (%)":st.column_config.NumberColumn(format="%.2f%%")})
+    st.caption("Amounts assume fractional ETF purchases. Check your broker’s execution prices, minimum orders and fees. Balances change only when you update them after a purchase.")
+    st.download_button("Download purchase plan", table.to_csv(index=False).encode(), "horizon_purchase_plan.csv", "text/csv")
+    st.subheader("Before and after")
+    allocation_comparison(plan["current_weights"],request["weights"],plan["after_weights"])
+    exact = plan["exact_top_up"]
+    if exact is None:
+        st.info("A zero-target ETF still has a balance. Contributions alone cannot bring that holding to 0%.")
+    elif sum(account["values"]):
+        st.metric("Additional capital to restore targets without selling", f"€{__import__('math').ceil(exact * 100 - 1e-7) / 100:,.2f}", help="Minimum additional investment at unchanged market values, before purchase fees. Whole-cent purchases can leave a small rounding difference.")
+    with st.expander("How purchase amounts are calculated"):
+        st.write("The planner uses your entered market values and chosen target weights. It allocates the available contribution across underweight ETFs to minimize the squared euro gaps to the targets. Amounts are rounded to cents; no existing holdings are sold. This is allocation arithmetic, not a forecast or a suitability assessment.")
+
+
+def account_backup():
+    account = account_state()
+    with st.expander("Your portfolio backup"):
+        st.caption("Balances are not connected to a broker. Download a backup before leaving; refreshing or reopening the app can start a new session.")
+        st.download_button("Download portfolio backup", json.dumps({**account,"strategy":st.session_state["scenario"]},indent=2).encode(), "horizon_portfolio.json", "application/json")
+        uploaded = st.file_uploader("Restore a portfolio backup", type=["json"], max_upload_size=1)
+        if uploaded is not None and st.button("Restore backup"):
+            try:
+                loaded = validate_account(json.loads(uploaded.getvalue()))
+                strategy = validate_request(json.loads(uploaded.getvalue()).get("strategy", st.session_state["scenario"]))
+            except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                st.error(f"Cannot restore this file: {exc}")
+            else:
+                st.session_state["account"] = loaded
+                st.session_state["scenario"] = strategy
+                for key in list(st.session_state):
+                    if key.startswith("edit_") or key == "purchase_budget":
+                        del st.session_state[key]
+                st.rerun()
 
 
 def results_page(result, prices):
-    st.markdown('<div class="eyebrow">Evidence before expectations</div>', unsafe_allow_html=True)
-    st.title("Your strategy, in context.")
-    st.markdown('<div class="intro">Compare the portfolio with MSCI ACWI. Both use the same historical window, reporting currency and initial trading-cost assumption.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="eyebrow">Strategy history</div>', unsafe_allow_html=True)
+    st.title("See the whole picture.")
+    st.markdown('<div class="intro">Compare the portfolio with MSCI ACWI. Historical comparisons use the same market window, EUR reporting and initial purchase-cost assumption.</div>', unsafe_allow_html=True)
     if result is None:
         st.info("Historical results will appear when the API download succeeds.")
         return
-    st.subheader("Cumulative performance")
+    st.subheader("Single initial investment")
+    st.caption("Historical portfolio and MSCI ACWI performance. Monthly contributions are shown separately below.")
     st.caption("Indexed to 1 after the initial purchase. Absolute wealth and summary measures retain the purchase cost.")
     with st.expander("Select chart period"):
         a, b = st.columns(2)
@@ -154,7 +274,7 @@ def results_page(result, prices):
             first = st.date_input("From", prices.index[0].date(), min_value=prices.index[0].date(), max_value=prices.index[-1].date(), key="chart_start")
         with b:
             last = st.date_input("To", prices.index[-1].date(), min_value=prices.index[0].date(), max_value=prices.index[-1].date(), key="chart_end")
-        st.caption("This control changes the displayed chart window. Full-sample statistics below keep the submitted historical sample.")
+        st.caption("This control changes the displayed chart window. Full-sample statistics below keep the full historical sample.")
     if first > last:
         st.error("The chart start date must be on or before its end date.")
     else:
@@ -179,31 +299,97 @@ def results_page(result, prices):
         ("Final value of €1", "final value of 1 EUR", lambda v: f"€{v:.4f}"),
     ]:
         rows.append({"Measure": label, "Portfolio": formatter(result.summary["Portfolio"][key]), "MSCI ACWI": formatter(result.summary["Benchmark"][key])})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption("CAGR measures geometric annual growth. All statistics above cover the full historical sample and include the modeled trading costs.")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption("CAGR measures geometric annual growth. Statistics cover the full historical sample and include modeled trading costs.")
+    st.metric("Annualized average return", pct(result.monthly["Portfolio"].mean() * 12), help="Arithmetic mean of monthly returns ×12. Different from CAGR.")
     st.subheader("Rebalancing and trading costs")
     a, b = st.columns(2)
     with a:
         st.metric("Average rebalance turnover", pct(result.summary["Portfolio"]["avg turnover"]))
     with b:
         st.metric("Trading-cost drag per €1,000", f"€{result.cost_drag * 1000:.2f}", help="Difference in final portfolio wealth relative to the same strategy with zero trading costs; includes compounding effects.")
-    st.write("The calendar rule restores target weights after they drift with returns. The notebook charges costs to the total value traded, including buys and sells.")
+    st.write("The calendar rule restores target weights after they drift with returns. Trading costs apply to buys and sells.")
     with st.expander("View the modeled trades"):
         trades = result.trades.copy()
         trades.index = trades.index.strftime("%Y-%m-%d")
         trades["turnover"] = trades["turnover"].map(pct)
         trades["cost"] = (trades["cost"] * 10000).map(lambda value: f"{value:.3f}")
         trades.columns = ["Turnover", "Cost (bps of portfolio value)"]
-        st.dataframe(trades, use_container_width=True)
+        st.dataframe(trades, width="stretch")
     with st.expander("Returns used in this scenario"):
         st.download_button("Download daily returns", result.daily.to_csv().encode(), "returns_daily.csv", "text/csv")
         st.download_button("Download monthly returns", result.monthly.to_csv().encode(), "returns_monthly.csv", "text/csv")
 
 
+@st.cache_data(show_spinner=False, ttl=86400)
+def euro_rates():
+    return calculation_namespace()["load_euro_rates"]()
+
+
+def additional_charts(result, prices, request):
+    drawdown, annual, rolling, measures = investment_analytics(result)
+    st.subheader("Drawdowns")
+    st.caption("Falls from each previous peak. Portfolio and benchmark use the same historical window.")
+    chart(drawdown.rename(columns={"Benchmark":"MSCI ACWI"}), "drawdown", percent=True)
+    st.subheader("Calendar-year returns")
+    fig = go.Figure()
+    for name,color in [("Portfolio",BLUE),("Benchmark",RED)]:
+        fig.add_bar(x=annual.index.astype(str),y=annual[name],name="MSCI ACWI" if name=="Benchmark" else name,marker_color=color)
+    fig.update_layout(height=360,barmode="group",paper_bgcolor="white",plot_bgcolor="white",margin=dict(l=12,r=12,t=25,b=20),
+                      font=dict(family="Open Sans, Arial",color="#14243A"),yaxis=dict(tickformat=".0%",gridcolor="#E7EDF5"),legend=dict(orientation="h",y=1.1))
+    st.plotly_chart(fig,width="stretch",config={"displaylogo":False},key="calendar_returns")
+    st.caption("The first and last years can be partial. Entry and modeled trading costs are included.")
+    st.subheader("Historical allocation drift")
+    chart(result.weights.rename(columns=dict(zip([h["sleeve"] for h in HOLDINGS],[h["short"] for h in HOLDINGS]))),"historical_weights",percent=True,area=True)
+    st.subheader("Monthly contributions · PAC")
+    st.write("Compare a regular savings plan with the same contributions invested in MSCI ACWI.")
+    a,b=st.columns(2)
+    with a:
+        initial=st.number_input("Initial investment (€)",min_value=0.,max_value=1e9,value=1000.,step=100.,format="%.2f")
+    with b:
+        monthly=st.number_input("Monthly investment (€)",min_value=0.,max_value=1e9,value=float(account_state()["monthly"]),step=10.,format="%.2f")
+    pac=simulate_contributions(prices,request,initial,monthly)
+    final=pac.iloc[-1]
+    cols=st.columns(3)
+    for col,label,value in zip(cols,["Total contributed","Portfolio value · PAC","MSCI ACWI value · PAC"],final[["Contributed","Portfolio","MSCI ACWI"]]):
+        with col:
+            st.metric(label,f"€{value:,.2f}")
+    chart(pac,"pac_account")
+    st.caption("Historical account values, not forecasts. Payments arrive at month-end after that day’s return. Initial and scheduled rebalancing costs apply; monthly purchases assume no broker fee and fractional units. No taxes. Deposits are included in account values.")
+    st.download_button("Download PAC account history",pac.to_csv().encode(),"horizon_pac_history.csv","text/csv")
+    with st.expander("Risk-adjusted analysis · 60-month windows"):
+        st.write("Rolling alpha and beta use monthly portfolio and benchmark returns in excess of a EUR short-term rate proxy.")
+        load = st.checkbox("Load EUR rate analysis", key="load_rates")
+        if load:
+            try:
+                rf=euro_rates()
+                periods=result.monthly.index.to_period("M")
+                common=result.monthly.index[(periods>=rf.index.min()) & (periods<=rf.index.max())]
+                if len(common)<60:
+                    raise ValueError("At least 60 matched monthly observations are needed.")
+                matched=result.monthly.loc[common]
+                _,_,rolling,stats=calculation_namespace()["investment_analytics"](result.daily,matched,result.wealth,rf)
+                st.caption(f"Rate-covered observations: {common[0]:%b %Y}–{common[-1]:%b %Y}. 60 consecutive months per point; missing rates are not carried forward. This window can be shorter than the full backtest.")
+                chart(rolling[["Beta"]],"rolling_beta")
+                chart(rolling[["Alpha (annualized)"]],"rolling_alpha",percent=True)
+                st.dataframe(stats,width="stretch")
+                st.caption("Measures in this table cover only the rate-covered window above. Arithmetic return and alpha are annualized ×12; Sharpe and information ratio ×√12; beta is not annualized.")
+                st.link_button("EUR rate source · OECD / FRED", "https://fred.stlouisfed.org/series/IR3TIB01EZM156N")
+                st.caption("Proxy: 3-month euro-area interbank rate, annual percent ÷100 ÷12. It includes bank credit risk and is an approximation to a risk-free return.")
+                st.download_button("Download covered-window risk measures",stats.to_csv().encode(),"horizon_covered_window_metrics.csv","text/csv")
+            except Exception as exc:
+                logging.getLogger(__name__).exception("EUR rate analysis failed")
+                st.info("EUR rate analysis is temporarily unavailable or lacks sufficient monthly coverage. No missing rate is estimated. You can retry later.")
+    with st.expander("Chart data for your records"):
+        st.download_button("Download drawdowns",drawdown.to_csv().encode(),"horizon_drawdowns.csv","text/csv")
+        st.download_button("Download calendar returns",annual.to_csv().encode(),"horizon_calendar_returns.csv","text/csv")
+        st.download_button("Download allocation history",result.weights.to_csv().encode(),"horizon_weights.csv","text/csv")
+
+
 def holdings_page(result, request):
     st.markdown('<div class="eyebrow">Know what you own</div>', unsafe_allow_html=True)
     st.title("Four sleeves. One strategy.")
-    st.markdown('<div class="intro">The proposed client funds and the historical backtest proxies have different roles. Their identities are shown separately below.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="intro">Your ETF universe, target weights and fund costs.</div>', unsafe_allow_html=True)
     for i, holding in enumerate(HOLDINGS):
         with st.container(border=True):
             a, b = st.columns([3, 1])
@@ -215,12 +401,12 @@ def holdings_page(result, request):
             st.markdown(f'<div class="fund-meta">{holding["role"]} · ISIN {holding["isin"]} · TER {pct(holding["ter"])} per year</div>', unsafe_allow_html=True)
             st.write(holding["description"])
     fee = sum(weight * holding["ter"] for weight, holding in zip(request["weights"], HOLDINGS))
-    st.info(f"Weighted fund fee: {pct(fee, 4)} per year, based on the client-fund fees listed in the supplied prospectus. Proxy ETF returns already include their own fund fees; this amount is not deducted again.")
+    st.info(f"Weighted fund fee: {pct(fee, 4)} per year, using the fund fees on record. Historical proxy returns include their own fund fees.")
     if result is not None:
-        st.subheader("How the weights drift")
+        st.subheader("Historical allocation drift")
         chart(result.weights.rename(columns=dict(zip([h["sleeve"] for h in HOLDINGS], [h["short"] for h in HOLDINGS]))), "weight drift", percent=True, area=True)
     with st.expander("Historical proxy chain"):
-        st.dataframe(pd.DataFrame(PROXIES, columns=["Sleeve", "Period", "Yahoo ticker / mix", "Currency"]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(PROXIES, columns=["Sleeve", "Period", "Yahoo ticker / mix", "Currency"]), hide_index=True, width="stretch")
 
 
 def methodology_page(prices, repairs, fetched, fingerprint):
@@ -235,7 +421,7 @@ def methodology_page(prices, repairs, fetched, fingerprint):
     with st.expander("Data handling"):
         st.write("The original preparation aligns prices to the Europe ETF’s trading calendar, forward-fills other markets for up to five observations, interpolates EUR/USD gaps, and removes specified one-day spikes. Monthly returns reduce noise from different US and European closing times.")
         if repairs:
-            st.dataframe(pd.DataFrame(repairs, columns=["Ticker", "Date", "Removed daily return"]), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(repairs, columns=["Ticker", "Date", "Removed daily return"]), hide_index=True, width="stretch")
     st.subheader("Risks and limitations")
     for title, body in LIMITATIONS:
         with st.expander(title):
@@ -258,17 +444,17 @@ def methodology_page(prices, repairs, fetched, fingerprint):
 st.session_state.setdefault("scenario", baseline())
 request = validate_request(st.session_state["scenario"])
 is_baseline = request == baseline()
-st.markdown('<div class="masthead"><div class="wordmark">HORIZON</div><div class="project-mark">NOVA SBE · Financial Modeling<br>Group DK · Portfolio Lab</div></div>', unsafe_allow_html=True)
+st.markdown('<div class="masthead"><div class="wordmark">HORIZON</div><div class="project-mark">YOUR INVESTMENT SPACE<br>Global equities · EUR</div></div>', unsafe_allow_html=True)
 with st.container(key="navigation"):
-    page = st.radio("Navigation", ["Overview", "Results", "Holdings", "Methodology"], horizontal=True, label_visibility="collapsed", key="page")
+    page = st.radio("Navigation", ["Portfolio", "Invest", "Performance", "Holdings"], horizontal=True, label_visibility="collapsed", key="investor_page")
 a, b, c = st.columns([2, 1, 1])
 with a:
-    st.caption(f"{'Baseline strategy' if is_baseline else 'Custom assumptions'} · {frequency_name(request['frequency'])} · {request['cost_bps']:g} bps")
+    st.caption(f"{frequency_name(request['frequency'])} rebalancing · 4 ETFs · EUR")
 with b:
-    if st.button("Edit assumptions", type="primary", use_container_width=True):
+    if st.button("Strategy settings", width="stretch"):
         edit_assumptions()
 with c:
-    if st.button("Reset baseline", disabled=is_baseline, use_container_width=True):
+    if st.button("Reset targets", disabled=is_baseline, width="stretch"):
         st.session_state["scenario"] = baseline()
         for key in list(st.session_state):
             if key.startswith("edit_"):
@@ -277,23 +463,29 @@ with c:
 
 prices = result = None
 repairs, fetched, fingerprint = [], None, None
-try:
-    with st.spinner("Loading the notebook’s historical sample…"):
-        prices, repairs, fetched, fingerprint = market_data()
-        result = evaluate_scenario(prices, request)
-except Exception:
-    logging.getLogger(__name__).exception("Historical data initialization failed")
-    st.warning("Historical market data is temporarily unavailable. Holdings and methodology remain accessible. Please try the download again shortly.")
-    if st.button("Retry data download"):
-        market_data.clear()
-        st.rerun()
+if page == "Performance":
+    try:
+        with st.spinner("Loading historical market data…"):
+            prices, repairs, fetched, fingerprint = market_data()
+            result = evaluate_scenario(prices, request)
+    except Exception:
+        logging.getLogger(__name__).exception("Historical data initialization failed")
+        st.warning("Historical market data is temporarily unavailable. Your portfolio and investment planner remain available.")
+        if st.button("Retry data download"):
+            market_data.clear()
+            st.rerun()
 
-if page == "Overview":
-    overview(result, request)
-elif page == "Results":
+if page == "Portfolio":
+    overview(request)
+elif page == "Invest":
+    invest_page(request)
+elif page == "Performance":
     results_page(result, prices)
-elif page == "Holdings":
-    holdings_page(result, request)
+    if result is not None:
+        additional_charts(result, prices, request)
 else:
+    holdings_page(None, request)
+    account_backup()
+with st.expander("Information and disclosures"):
     methodology_page(prices, repairs, fetched, fingerprint)
-st.markdown('<div class="group-footer">NOVA SBE student project · Group DK · Historical simulation<br>Values change when assumptions change. Past performance does not guarantee future results.</div>', unsafe_allow_html=True)
+st.markdown('<div class="group-footer">Horizon · Capital at risk. Historical performance does not guarantee future results.</div>', unsafe_allow_html=True)

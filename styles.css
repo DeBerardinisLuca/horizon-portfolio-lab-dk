@@ -61,3 +61,5 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #65a2
  .group-footer{font-size:.75rem}.horizon-line{margin-bottom:1.4rem}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.purchase-row{display:flex;justify-content:space-between;gap:1rem;padding:.9rem 0;border-bottom:1px solid var(--line);font-size:1rem}.purchase-row strong{color:var(--ocean);font-variant-numeric:tabular-nums}

@@ -3,7 +3,7 @@
 ## Completed locally
 
 - Python syntax checks for app.py, engine.py and content.py passed.
-- Seven offline financial-engine tests passed, including 15 combinations of
+- Thirteen offline financial-engine and investor-workflow tests passed, including 15 combinations of
   frequency and transaction costs checked against the original notebook.
 - The notebook's own weight-sum, buy-and-hold, rebalancing-date and cost-drag
   checks passed on the deterministic test fixture.
@@ -47,5 +47,21 @@ notebook's ordinary Python cells compile, but it has not been run in a fresh
 Colab session during this task. Final full-precision report/notebook/app
 reconciliation should use the group's final API retrieval.
 
-The original notebook's missing performance-analysis section remains group work.
-This app does not manufacture those measures.
+## Investor redesign — local checks
+
+- Buy-only purchase amounts conserve the available budget to the cent, including
+  explicit fees; zero target weights receive no purchases.
+- A known drifted allocation restores exactly to 60/15/15/10 with sufficient cash.
+- PAC with zero monthly contributions matches original wealth for all five
+  rebalance frequencies to numerical tolerance.
+- Flat markets preserve contributed cash less the modeled initial cost;
+  month-end payments never earn the return on their own payment date.
+- Known synthetic excess returns produce beta 1.2 and annual alpha 0.012, including
+  every complete rolling window. Missing EUR-rate observations are rejected.
+- Backup validation rejects nonfinite balances and inconsistent snapshots.
+- Notebook extension functions are identical in the source and companion files.
+
+The appended EUR analysis is conditional on actual API rate coverage. Its
+covered-window measures do not replace full-sample statistics in the report.
+Live validation of the redesigned interface is recorded below after deployment.
+

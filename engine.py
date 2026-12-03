@@ -37,6 +37,11 @@ def calculation_namespace():
             type_ignores=[],
         )
         exec(compile(functions, f"notebook:cell-{index}", "exec"), ns)
+    for cell in notebook_source()["cells"]:
+        if cell["cell_type"] == "code" and "horizon-investor" in cell.get("metadata", {}).get("tags", []):
+            tree = ast.parse("".join(cell["source"]))
+            functions = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef)], type_ignores=[])
+            exec(compile(functions, "notebook:investor-functions", "exec"), ns)
     ns["month_end"] = "ME" if int(pd.__version__.split(".")[0]) >= 3 or tuple(map(int, pd.__version__.split(".")[:2])) >= (2, 2) else "M"
     return ns
 
@@ -108,6 +113,63 @@ def evaluate_scenario(prices, request):
 
 def data_fingerprint(prices):
     return hashlib.sha256(prices.to_csv(float_format="%.12g").encode()).hexdigest()
+
+
+def contribution_plan(values, target, budget, fee=0):
+    return calculation_namespace()["contribution_plan"](values, target, budget, fee)
+
+
+def simulate_contributions(prices, request, initial, monthly):
+    request = validate_request(request)
+    ns = calculation_namespace()
+    weights = dict(zip(ns["WEIGHTS"], request["weights"]))
+    return ns["simulate_contributions"](prices, weights, request["frequency"], request["cost_bps"], initial, monthly)
+
+
+def investment_analytics(result, risk_free=None):
+    return calculation_namespace()["investment_analytics"](result.daily, result.monthly, result.wealth, risk_free)
+
+
+def validate_account(account):
+    """Strictly validate user-imported account snapshots before changing session data."""
+    from datetime import date
+    if not isinstance(account, dict) or account.get("schema") != 1:
+        raise ValueError("Unsupported backup format.")
+    def balances(value):
+        v = np.asarray(value, dtype=float)
+        if v.shape != (4,) or not np.isfinite(v).all() or (v < 0).any() or (v > 1e12).any():
+            raise ValueError("Each balance must be between €0 and €1 trillion.")
+        return v.tolist()
+    values = balances(account["values"])
+    basis = account.get("cost_basis")
+    if basis is not None:
+        basis = float(basis)
+        if not np.isfinite(basis) or not 0 <= basis <= 1e12:
+            raise ValueError("Invalid cost basis.")
+    monthly = float(account["monthly"])
+    if not np.isfinite(monthly) or not 0 <= monthly <= 1e9:
+        raise ValueError("Invalid monthly contribution.")
+    history = account.get("snapshots", [])
+    if not isinstance(history, list) or len(history) > 2000:
+        raise ValueError("A backup can contain at most 2,000 snapshots.")
+    snapshots = []
+    for row in history:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid snapshot.")
+        day = date.fromisoformat(row["date"])
+        if day > date.today():
+            raise ValueError("Snapshot dates cannot be in the future.")
+        snapshots.append({"date": day.isoformat(), "values": balances(row["values"])})
+    if len({s["date"] for s in snapshots}) != len(snapshots):
+        raise ValueError("Snapshot dates must be unique.")
+    snapshots.sort(key=lambda row: row["date"])
+    updated = account.get("updated")
+    if updated is not None:
+        updated = date.fromisoformat(updated).isoformat()
+    if snapshots and (updated != snapshots[-1]["date"] or values != snapshots[-1]["values"]):
+        raise ValueError("Current balances must match the latest snapshot.")
+    return {"schema": 1, "values": values, "cost_basis": basis, "monthly": monthly,
+            "snapshots": snapshots, "updated": updated}
 
 
 def reconcile(prices):
