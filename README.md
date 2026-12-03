@@ -13,7 +13,7 @@ screens. NOVA SBE's ocean blue and dawn red replace Patrimonio's colours.
 
 ## Run
 
-Requires Python 3.11 or newer and internet access.
+Requires Python 3.12 and internet access.
 
 ```bash
 python -m venv .venv
@@ -100,7 +100,7 @@ and invalid inputs. Synthetic prices are never served to the app.
    `.streamlit/config.toml` and `tests/`. Do not upload `.venv`, credentials or
    personal Patrimonio data.
 2. In Streamlit Community Cloud, select that repository and `app.py`.
-3. Use Python 3.11 or 3.12. Dependencies install from `requirements.txt`.
+3. Use Python 3.12. Dependencies install from `requirements.txt`.
 4. Open all four views; change weights/frequency/costs; verify reset and errors;
    compare the baseline against a fresh run of `Horizon_Companion.ipynb`.
 5. Add the accessible Streamlit app URL and GitHub source URL to the final

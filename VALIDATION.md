@@ -12,15 +12,40 @@
 - The source package contains no personal Patrimonio data, credentials or
   authentication tokens.
 
-## Not yet verified
+## Verified on Streamlit, 3 December 2026
 
-This workstation could not resolve external package/data hosts. Streamlit,
-Plotly and yfinance were not installed, so a running Streamlit UI and a fresh
-Yahoo Finance result have not been verified here. No historical performance
-numbers are presented as verified by these offline tests.
+App: https://horizon-portfolio-lab-dk.streamlit.app/
 
-GitHub upload, Streamlit deployment, mobile/desktop browser QA and final live
-app/notebook/report numerical reconciliation remain outstanding.
+Source: https://github.com/DeBerardinisLuca/horizon-portfolio-lab-dk
 
-The original notebook's missing performance-analysis section remains group work;
-this app does not manufacture those measures.
+- Deployment completed with Python 3.12.16 and the versions now pinned in
+  requirements.txt. PyArrow 24.0.0 matches the effective hosted runtime.
+- The live API sample contains 4,756 observations, 30 April 2008–30 November 2026.
+- Baseline: portfolio CAGR 8.61%, monthly-based annualized volatility 13.42%,
+  maximum drawdown -47.77%, final value of EUR 1 equal to 4.6422, 18 rebalances.
+- Benchmark: CAGR 8.75%, volatility 13.39%, maximum drawdown -46.19%, final
+  value of EUR 1 equal to 4.7531. These match the supplied draft's rounding.
+- Semiannual rebalancing recalculated to CAGR 8.59%, final wealth 4.6253,
+  average turnover 2.68%, and trading-cost drag EUR 9.22 per EUR 1,000.
+- A 90% allocation was rejected with a clear 100%-total validation message.
+- Reset baseline restored the annual, 10 bps strategy.
+- The chart window changed to 2018 and the repaired callback restored 2008.
+- All four views rendered, including comparison and weight-drift charts,
+  holdings/ISINs/fees, methodology, risks, source links and download controls.
+- The desktop layout was visually inspected after the navigation fix.
+
+Data retrieval timestamp: 2026-12-03T15:34:39.482257+00:00
+
+Prepared-data SHA-256:
+df3cb7216d042ebc678df4efc2a19ba4ba909db52ccec7a89f351c97d258df48
+
+## Remaining verification limits
+
+The browser's viewport override did not change its rendered width; a real phone
+layout check remains outstanding. Responsive styling is included. The companion
+notebook's ordinary Python cells compile, but it has not been run in a fresh
+Colab session during this task. Final full-precision report/notebook/app
+reconciliation should use the group's final API retrieval.
+
+The original notebook's missing performance-analysis section remains group work.
+This app does not manufacture those measures.
