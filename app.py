@@ -16,7 +16,9 @@ import streamlit as st
 
 from content import FREQUENCIES, HOLDINGS, LIMITATIONS, MEMBERS, PROXIES
 from engine import (baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request,
-                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint)
+                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint, client_holdings, regional_exposure)
+
+HOLDINGS = client_holdings(HOLDINGS)
 
 ROOT = Path(__file__).resolve().parent
 BLUE, RED, MUTED = "#033F85", "#E42313", "#607087"
@@ -405,6 +407,29 @@ def additional_charts(result, prices, request):
         st.download_button("Download allocation history",result.weights.to_csv().encode(),"horizon_weights.csv","text/csv")
 
 
+def regional_chart(request):
+    original = regional_exposure(baseline())
+    custom = regional_exposure(request)
+    frames = pd.DataFrame({"MSCI World": original["MSCI World"],
+                           "MSCI ACWI": original["MSCI ACWI\n(benchmark)"],
+                           "Original strategy": original["Our portfolio"],
+                           "Customized strategy": custom["Our portfolio"]})
+    st.subheader("Regional exposure")
+    st.caption("Estimated target exposure using the index-composition snapshots on record; this is not a live look-through of your account.")
+    fig=go.Figure()
+    for (region, row), color in zip(frames.iterrows(),[BLUE,"#6E86AC","#BDCEE6"]):
+        fig.add_bar(name=region,x=frames.columns,y=row,marker_color=color,
+                    text=[f"{v:.0%}" if v>=.05 else "" for v in row],textposition="inside",
+                    hovertemplate="%{y:.2%}<extra>%{fullData.name}</extra>")
+    fig.update_layout(height=390,barmode="stack",paper_bgcolor="white",plot_bgcolor="white",
+                      margin=dict(l=12,r=12,t=30,b=55),font=dict(family="Open Sans, Arial",color="#14243A"),
+                      yaxis=dict(range=[0,1],tickformat=".0%",gridcolor="#E7EDF5"),
+                      legend=dict(orientation="h",y=-.3))
+    st.plotly_chart(fig,width="stretch",config={"displaylogo":False},key="regional_exposure")
+    st.caption("MSCI World composition: 30 Oct 2026; World Small Cap: 30 Jun 2026; ACWI: 31 Aug 2026. ACWI emerging-market share assumes 11%. Estimates use the stated target weights and retain overlap between World and Europe.")
+    st.download_button("Download regional exposure",frames.to_csv().encode(),"horizon_regional_exposure.csv","text/csv")
+
+
 def holdings_page(result, request):
     st.markdown('<div class="eyebrow">Know what you own</div>', unsafe_allow_html=True)
     st.title("Four sleeves. One strategy.")
@@ -421,6 +446,7 @@ def holdings_page(result, request):
             st.write(holding["description"])
     fee = sum(weight * holding["ter"] for weight, holding in zip(request["weights"], HOLDINGS))
     st.info(f"Weighted fund fee: {pct(fee, 4)} per year, using the fund fees on record. Historical proxy returns include their own fund fees.")
+    regional_chart(request)
     if result is not None:
         st.subheader("Historical allocation drift")
         chart(result.weights.rename(columns=dict(zip([h["sleeve"] for h in HOLDINGS], [h["short"] for h in HOLDINGS]))), "weight drift", percent=True, area=True)

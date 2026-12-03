@@ -119,3 +119,22 @@ covered-window measures do not replace full-sample statistics in the report.
 - Reset restored the original configuration.
 - Final comparison against the newly attached notebook remains blocked; this
   validation applies to the canonical notebook already in the repository.
+
+## Reattached notebook — reconciliation completed
+
+The readable source is core_satellite_backtest (2) (1).ipynb, received as
+libfile_8ae0346da1d881918defac6add7e5388. All 11 mapped pre-existing code cells
+(configuration, data preparation, backtest, checks, returns, figures, summary
+and exports) are byte-for-byte identical in source text. The two inserted code
+cells add the holdings table and regional exposure figure. This supersedes
+the attachment-access limitation recorded above.
+
+The updated canonical notebook preserves the received source code, strips saved
+outputs and appends the existing investor extensions. The companion retains
+the same calculations and normalizes only the displayed cumulative chart.
+The engine uses stable cell roles so inserted figures no longer shift its inputs.
+Client fund metadata and geographic inputs are loaded from these source cells.
+Sixteen offline tests passed, including original-notebook parity, regional
+weights and fixed reference-index exposures. Original US exposure is 50.047%
+and weighted TER is 0.0725%. The Word prose's approximate 48% US figure is stale
+relative to the more precise regional inputs in this notebook.

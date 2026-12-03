@@ -167,10 +167,17 @@ Uploading a changed notebook invalidates that cache; users can also explicitly
 refresh market data. Run records contain the notebook hash, prepared-data hash,
 original/custom assumptions, fixed benchmark cost and sample dates.
 
-Attachment review: PORTFOLIO STRATEGY(2).docx and
-Prospectus_PersonC_sections(2).docx still specify 60/15/15/10, annual December
-rebalancing and 10 bps. Their 8.61% annualised-return figure is geometric CAGR;
-the app labels it accordingly. Assignment(1).pdf was reviewed. The new attachment
-core_satellite_backtest (2).ipynb could not be opened; it has NOT replaced the
-canonical notebook. Final reconciliation with that file remains blocked until
-an accessible copy is supplied. No claim of final-notebook consistency is made.
+Attachment review completed with the readable reattachment
+`core_satellite_backtest (2) (1).ipynb`. It adds a holdings table and regional
+exposure figure. Every pre-existing configuration, data-preparation, backtest,
+check, return-output and summary cell is identical to the earlier source. The
+new notebook is now canonical, with app extension cells appended separately.
+Cell roles replace fragile positional offsets. Fund names, ISINs, fees and
+regional assumptions are read directly from the notebook.
+
+Regional exposure is an estimate based on the notebook's dated index snapshots,
+not live account-level country holdings. It gives 50.047% US at the original
+target weights; the older Word prose's approximate 48% uses different rounded
+inputs and should be aligned. All risk measures still come from the explicitly
+marked shared extension because the received Part C notebook does not include
+a final Person D risk-analysis section.
