@@ -98,3 +98,24 @@ covered-window measures do not replace full-sample statistics in the report.
   remain unchanged; final reconciliation against that attachment is outstanding.
 - The Word CAGR/annualized arithmetic return naming mismatch remains a report
   issue; the app preserves correct separate labels.
+
+## Three-way comparison — verified live
+
+- Update commit 31d14ce33e5c690559fcbb68970ca9523394d915; test commit
+  e27128c8538fbdb59d0bafa576f80a86e59d4225. A runtime reboot cleared a stale
+  module import following the update.
+- Three cumulative series and separate original/custom labels rendered.
+- Original full-sample CAGR 8.61%, arithmetic mean return 9.20%, volatility
+  13.42%, drawdown -47.77%, terminal EUR 4,642.23 per initial EUR 1,000.
+- EUR risk window May 2008–January 2026, 213 months. Baseline visible metrics:
+  Sharpe 0.596, alpha 0.13% annualized, beta 0.975, IR -0.022.
+- Custom test: World 50%, EM 25%, Europe 15%, Small Caps 10%, annual, 25 bps.
+  Visible custom metrics recalculated to Sharpe 0.562, alpha -0.24%, beta 0.969,
+  IR -0.136. Original risk metrics stayed unchanged. PAC benchmark retained
+  EUR 75,224.10; custom PAC recalculated to EUR 67,645.40.
+- Downloaded the live daily comparison CSV and recomputed summary metrics with
+  the canonical notebook's function. Original/benchmark rounded CAGR matched
+  8.61%/8.75%; dates and distinct custom initial trading costs were verified.
+- Reset restored the original configuration.
+- Final comparison against the newly attached notebook remains blocked; this
+  validation applies to the canonical notebook already in the repository.
