@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from engine import baseline, calculation_namespace, evaluate_scenario, reconcile, validate_request
+from engine import baseline, calculation_namespace, evaluate_scenario, reconcile, validate_request, evaluate_comparison, compare_risk_metrics, simulate_contributions
 
 
 class EngineContractTests(unittest.TestCase):
@@ -62,6 +62,38 @@ class EngineContractTests(unittest.TestCase):
         self.assertNotEqual(len(original.trades), len(altered.trades))
         self.assertNotAlmostEqual(original.wealth["Portfolio"].iloc[-1], altered.wealth["Portfolio"].iloc[-1])
         self.assertGreater(altered.cost_drag, 0)
+
+    def test_three_way_comparison_keeps_original_and_benchmark_fixed(self):
+        request={"weights":[.4,.25,.2,.15],"frequency":"M","cost_bps":25}
+        comparison=evaluate_comparison(self.prices,request)
+        baseline_result=evaluate_scenario(self.prices,baseline())
+        direct_custom=evaluate_scenario(self.prices,request)
+        for attribute in ("daily","monthly","wealth","chart"):
+            frame=getattr(comparison,attribute)
+            pd.testing.assert_series_equal(frame["Original strategy"],getattr(baseline_result,attribute)["Portfolio"],check_names=False)
+            pd.testing.assert_series_equal(frame["MSCI ACWI"],getattr(baseline_result,attribute)["Benchmark"],check_names=False)
+            pd.testing.assert_series_equal(frame["Customized strategy"],getattr(direct_custom,attribute)["Portfolio"],check_names=False)
+        np.testing.assert_allclose(comparison.chart.iloc[0],[1,1,1])
+        self.assertAlmostEqual(comparison.custom.daily["Benchmark"].iloc[0],-.001)
+        self.assertAlmostEqual(comparison.custom.daily["Portfolio"].iloc[0],-.0025)
+        pac=simulate_contributions(self.prices,request,1000,0,benchmark_cost_bps=10)
+        np.testing.assert_allclose(pac["MSCI ACWI"],comparison.wealth["MSCI ACWI"]*1000)
+
+    def test_risk_comparison_uses_identical_dates_and_rejects_missing_rates(self):
+        comparison=evaluate_comparison(self.prices,{**baseline(),"weights":[.4,.25,.2,.15]})
+        index=comparison.monthly.index.to_period("M")
+        rf=pd.Series(.001,index=index[:-4])
+        risk=compare_risk_metrics(comparison,rf)
+        self.assertEqual(list(risk.metrics.columns),["Original strategy","Customized strategy","MSCI ACWI"])
+        self.assertFalse(risk.full_sample)
+        self.assertEqual(risk.end,comparison.monthly.index[-5])
+        self.assertEqual(risk.observations,len(index)-4)
+        for name,result in [("Original strategy",comparison.original),("Customized strategy",comparison.custom)]:
+            monthly=result.monthly.loc[:risk.end]
+            _,_,_,expected=calculation_namespace()["investment_analytics"](result.daily,monthly,result.wealth,rf)
+            pd.testing.assert_series_equal(risk.metrics[name],expected["Portfolio"],check_names=False)
+        with self.assertRaises(ValueError):
+            compare_risk_metrics(comparison,rf.drop(rf.index[5]))
 
     def test_allocation_validation(self):
         invalid = [[.6, .15, .15, .2], [-.1, .3, .3, .5], [float("nan"), .2, .3, .5], [.5, .5]]
