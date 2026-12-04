@@ -228,6 +228,11 @@ def investment_analytics(result, risk_free=None):
     return calculation_namespace()["investment_analytics"](result.daily, result.monthly, result.wealth, risk_free)
 
 
+def load_november_example(prices):
+    ns = calculation_namespace()
+    return ns["november_example"](prices, ns["WEIGHTS"], ns["REBAL_FREQ"], ns["TC_BPS"], initial=100.)
+
+
 def validate_account(account):
     """Strictly validate user-imported account snapshots before changing session data."""
     from datetime import date
@@ -266,8 +271,24 @@ def validate_account(account):
         updated = date.fromisoformat(updated).isoformat()
     if snapshots and (updated != snapshots[-1]["date"] or values != snapshots[-1]["values"]):
         raise ValueError("Current balances must match the latest snapshot.")
-    return {"schema": 1, "values": values, "cost_basis": basis, "monthly": monthly,
-            "snapshots": snapshots, "updated": updated}
+    result = {"schema": 1, "values": values, "cost_basis": basis, "monthly": monthly,
+              "snapshots": snapshots, "updated": updated}
+    example = account.get("example")
+    if example is not None:
+        if not isinstance(example, dict) or not snapshots:
+            raise ValueError("Invalid illustrative account metadata.")
+        initial = float(example["initial"])
+        requested = date.fromisoformat(example["requested_start"])
+        entry = date.fromisoformat(example["entry_date"])
+        weights = np.asarray(example["entry_weights"], dtype=float)
+        if (not np.isfinite(initial) or not 0 < initial <= 1e12 or initial != basis
+            or weights.shape != (4,) or not np.isfinite(weights).all() or (weights < 0).any()
+            or not np.isclose(weights.sum(), 1, atol=1e-8, rtol=0)
+            or requested > entry or entry.isoformat() != snapshots[0]["date"]):
+            raise ValueError("Invalid illustrative investment settings.")
+        result["example"] = {"initial": initial, "requested_start": requested.isoformat(),
+                             "entry_date": entry.isoformat(), "entry_weights": weights.tolist()}
+    return result
 
 
 def reconcile(prices):
