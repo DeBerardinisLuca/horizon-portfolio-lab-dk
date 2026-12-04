@@ -50,4 +50,24 @@ function is preserved unchanged in the source notebook. App PAC now follows
 the final start-of-month contribution rule, including its stated trading costs.
 The Invest buy-only planner remains a distinct practical allocation tool.
 
-Live deployment and browser validation: pending publication of this revision.
+## Verified live on Streamlit, 4 December 2026
+
+- Application integration commit: 1bd03adfdacb672c029806d2aad8b7f3fd2b63df.
+- Test commit: cf92f8d990e2f0cb7d017cef209855bfbc2edd66.
+- The live full-sample table displayed CAGR 8.61% / 9.70%, terminal values
+  EUR 4,642.23 / EUR 5,590.39 and monthly volatility 13.45% / 13.47%.
+- Risk coverage displayed May 2008–November 2026, 223 months, with Sharpe
+  0.633, annual alpha -0.78%, beta 0.977 and information ratio -0.354.
+- Default PAC displayed EUR 22,300 contributed, terminal values EUR 67,461.12
+  / EUR 75,080.60 and money-weighted returns 10.83% / 11.80%.
+- A custom scenario (World 50%, EM 25%, Europe 15%, Small Cap 10%, annual,
+  25 bps) recalculated to Sharpe 0.598, alpha -1.18%, beta 0.975 and IR -0.421.
+  Its PAC ended at EUR 63,797.35; the benchmark stayed EUR 75,080.60.
+- Reset restored original settings. Portfolio, Invest, Performance and Holdings
+  rendered without errors. The November EUR 100 example and ISINs remained present.
+- Published README contains no obsolete personal-project references and describes
+  the corrected benchmark switch. The live retrieval timestamp was
+  2026-12-04T13:08:36 UTC. No manual restart was needed.
+
+Browser CSV-download automation did not return a file for the table; validation
+used the visible table cells and live metrics, alongside the local API parity run.
