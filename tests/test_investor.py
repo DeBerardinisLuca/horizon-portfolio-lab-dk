@@ -43,21 +43,22 @@ class InvestorTests(unittest.TestCase):
             request={**baseline(),'frequency':freq}
             original=evaluate_scenario(prices,request)
             pac=simulate_contributions(prices,request,1000,0)
-            np.testing.assert_allclose(pac['Portfolio'],original.wealth['Portfolio']*1000,rtol=1e-12)
-            np.testing.assert_allclose(pac['MSCI ACWI'],original.wealth['Benchmark']*1000,rtol=1e-12)
+            np.testing.assert_allclose(pac['Portfolio'],original.wealth['Portfolio'].reindex(pac.index,method='ffill')*1000,rtol=1e-12)
+            np.testing.assert_allclose(pac['MSCI ACWI'],original.wealth['Benchmark'].reindex(pac.index,method='ffill')*1000,rtol=1e-12)
 
-    def test_pac_cash_conservation_and_month_end_timing(self):
+    def test_pac_final_notebook_start_of_month_timing_and_costs(self):
         dates=pd.bdate_range('2020-04-30','2020-07-31')
         cols=list(calculation_namespace()['WEIGHTS'])+['Benchmark']
         prices=pd.DataFrame(1.,index=dates,columns=cols)
         pac=simulate_contributions(prices,baseline(),1000,100)
-        self.assertAlmostEqual(pac.loc['2020-05-28','Portfolio'],999)
-        self.assertAlmostEqual(pac.loc['2020-05-29','Portfolio'],1099)
-        np.testing.assert_allclose(pac.iloc[-1],[1299,1299,1300])
+        # Initial entry costs are folded into the first full month in the
+        # received notebook. Each monthly deposit also pays its stated cost.
+        self.assertAlmostEqual(pac.iloc[0]['Portfolio'],999+99.9*.999)
+        np.testing.assert_allclose(pac.iloc[-1],[1298.6001,1298.6001,1300])
         np.testing.assert_allclose(simulate_contributions(prices,baseline(),0,0),0)
         prices.iloc[-1]*=2
         pac=simulate_contributions(prices,baseline(),0,100)
-        self.assertAlmostEqual(pac.iloc[-1]['Portfolio'],500)
+        self.assertAlmostEqual(pac.iloc[-1]['Portfolio'],599.2002)
 
     def test_excess_return_metrics_and_missing_rate_guard(self):
         ns=calculation_namespace();index=pd.date_range('2010-01-31',periods=100,freq=ns['month_end'])

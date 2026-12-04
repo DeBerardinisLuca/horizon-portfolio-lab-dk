@@ -77,7 +77,7 @@ class EngineContractTests(unittest.TestCase):
         self.assertAlmostEqual(comparison.custom.daily["Benchmark"].iloc[0],-.001)
         self.assertAlmostEqual(comparison.custom.daily["Portfolio"].iloc[0],-.0025)
         pac=simulate_contributions(self.prices,request,1000,0,benchmark_cost_bps=10)
-        np.testing.assert_allclose(pac["MSCI ACWI"],comparison.wealth["MSCI ACWI"]*1000)
+        np.testing.assert_allclose(pac["MSCI ACWI"],comparison.wealth["MSCI ACWI"].reindex(pac.index,method="ffill")*1000)
 
     def test_risk_comparison_uses_identical_dates_and_rejects_missing_rates(self):
         comparison=evaluate_comparison(self.prices,{**baseline(),"weights":[.4,.25,.2,.15]})
@@ -90,8 +90,11 @@ class EngineContractTests(unittest.TestCase):
         self.assertEqual(risk.observations,len(index)-4)
         for name,result in [("Original strategy",comparison.original),("Customized strategy",comparison.custom)]:
             monthly=result.monthly.loc[:risk.end]
-            _,_,_,expected=calculation_namespace()["investment_analytics"](result.daily,monthly,result.wealth,rf)
-            pd.testing.assert_series_equal(risk.metrics[name],expected["Portfolio"],check_names=False)
+            rates=rf.reindex(monthly.index.to_period("M")).copy()
+            rates.index=monthly.index; rates.name="Risk-free"
+            expected=calculation_namespace()["performance_table"](monthly,result.daily,rates)
+            expected=expected.rename(index={"Beta (not annualized)":"Beta"})
+            pd.testing.assert_series_equal(risk.metrics[name],expected.loc[risk.metrics.index,"Portfolio"],check_names=False)
         with self.assertRaises(ValueError):
             compare_risk_metrics(comparison,rf.drop(rf.index[5]))
 
