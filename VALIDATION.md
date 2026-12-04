@@ -138,3 +138,15 @@ Sixteen offline tests passed, including original-notebook parity, regional
 weights and fixed reference-index exposures. Original US exposure is 50.047%
 and weighted TER is 0.0725%. The Word prose's approximate 48% US figure is stale
 relative to the more precise regional inputs in this notebook.
+
+## November example — offline verification
+
+- Eighteen tests passed, including first-trading-day entry on 2 November 2026,
+  the EUR 100 initial capital, EUR 99.90 value in flat markets after the 10 bps
+  entry cost, exact target allocation, and independence from pre-entry prices.
+- A final-day doubling of all proxies produces EUR 199.80 with no cash flows.
+- Example backups preserve entry metadata and reject inconsistent capital,
+  weights or dates.
+- Original strategy and performance tests remain unchanged and pass.
+- AI disclosure remains in the notebook and README. The app AI paragraph and
+  footer are removed, and Information and disclosures is restricted to Holdings.

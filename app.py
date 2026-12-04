@@ -16,7 +16,7 @@ import streamlit as st
 
 from content import FREQUENCIES, HOLDINGS, LIMITATIONS, MEMBERS, PROXIES
 from engine import (baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request,
-                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint, client_holdings, regional_exposure)
+                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint, client_holdings, regional_exposure, load_november_example)
 
 HOLDINGS = client_holdings(HOLDINGS)
 
@@ -103,7 +103,7 @@ def allocations(request):
         for i, col in zip(range(start, start + 2), cols):
             holding = HOLDINGS[i]
             with col:
-                st.markdown(f'<div class="allocation-card"><div class="role">{holding["role"]}</div><div class="name">{holding["short"]}</div><div class="weight">{pct(request["weights"][i], 1)}</div></div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="allocation-card"><div class="role">{holding["role"]}</div><div class="name">{holding["short"]}</div><div class="fund-meta">ISIN {holding["isin"]}</div><div class="weight">{pct(request["weights"][i], 1)}</div></div>', unsafe_allow_html=True)
 
 
 def metrics(result):
@@ -129,17 +129,22 @@ def account_state():
 def update_balances():
     account = account_state()
     st.write("Enter the current EUR market value shown by your broker for each ETF.")
+    if account.get("example"):
+        st.caption("Saving manual balances replaces the illustrative account and starts your own balance history.")
     with st.form("balances_form"):
         cols = st.columns(2)
         values = []
         for i, h in enumerate(HOLDINGS):
             with cols[i % 2]:
+                st.caption(f"ISIN {h['isin']}")
                 values.append(st.number_input(f"{h['short']} balance (€)", min_value=0., max_value=1e12, value=float(account["values"][i]), step=10., format="%.2f"))
         known_cost = st.checkbox("I know the cost basis of my current holdings", value=account["cost_basis"] is not None)
         cost = st.number_input("Cost basis (€)", min_value=0., max_value=1e12, value=float(account["cost_basis"] or 0), step=10., help="Acquisition cost of the units you still own, including purchase fees. Used only for unrealized gain/loss.")
         monthly = st.number_input("Monthly contribution (€)", min_value=0., max_value=1e9, value=float(account["monthly"]), step=10., format="%.2f")
         if st.form_submit_button("Save balances", type="primary", width="stretch"):
             today = datetime.now(timezone.utc).date().isoformat()
+            if account.pop("example", None) is not None:
+                account["snapshots"] = []
             account.update(values=values, cost_basis=cost if known_cost else None, monthly=monthly, updated=today)
             history = [s for s in account["snapshots"] if s["date"] != today]
             history.append({"date": today, "values": values})
@@ -160,7 +165,7 @@ def allocation_comparison(current, target, after=None):
 
 
 def purchase_table(plan):
-    return pd.DataFrame({"ETF": [h["short"] for h in HOLDINGS], "Buy (€)": plan["buys"],
+    return pd.DataFrame({"ETF": [h["short"] for h in HOLDINGS], "ISIN": [h["isin"] for h in HOLDINGS], "Buy (€)": plan["buys"],
                          "After (€)": plan["after"], "After (%)": plan["after_weights"] * 100})
 
 
@@ -170,7 +175,16 @@ def overview(request):
     plan = contribution_plan(account["values"], request["weights"], account["monthly"])
     st.markdown('<div class="eyebrow">Your portfolio</div>', unsafe_allow_html=True)
     st.title("A clear view. A steady plan.")
-    st.markdown(f'<div class="hero-stat"><div class="label">Portfolio value</div><div class="number">€{number(total)}</div><div class="footnote">{"Balances updated " + escape(account["updated"]) if account["updated"] else "Add your ETF balances to get started"} · EUR</div></div>', unsafe_allow_html=True)
+    example = account.get("example")
+    if example:
+        entry = pd.Timestamp(example["entry_date"]).strftime("%d %b %Y")
+        valued = pd.Timestamp(account["updated"]).strftime("%d %b %Y")
+        subtitle = f"€{example['initial']:,.2f} invested {entry} · valued {valued}"
+        label = "Example portfolio value"
+    else:
+        subtitle = "Balances updated " + escape(account["updated"]) if account["updated"] else "Add your ETF balances to get started"
+        label = "Portfolio value"
+    st.markdown(f'<div class="hero-stat"><div class="label">{label}</div><div class="number">€{number(total)}</div><div class="footnote">{subtitle} · EUR</div></div>', unsafe_allow_html=True)
     cols = st.columns(3)
     with cols[0]:
         basis = account["cost_basis"]
@@ -182,7 +196,25 @@ def overview(request):
         st.metric("Largest allocation gap", f"{gap * 100:.1f} pp" if total else "—", help="Largest absolute difference between a current ETF weight and its target.")
     if st.button("Update balances", type="primary", width="stretch"):
         update_balances()
-    st.caption("Manual balances · saved for this session. Keep a backup from Holdings to restore them later.")
+    if example:
+        st.caption("Illustrative investment from 1 November; entered at the first trading close on 2 November. Values use historical strategy proxies through 30 November, including trading costs.")
+    else:
+        st.caption("Manual balances · saved for this session. Keep a backup from Holdings to restore them later.")
+    st.subheader("Your investments")
+    for i, holding in enumerate(HOLDINGS):
+        with st.container(border=True):
+            st.markdown(f"**{holding['short']}**")
+            st.caption(holding["fund"])
+            st.markdown(f"ISIN **{holding['isin']}**")
+            a,b = st.columns(2)
+            with a:
+                st.metric("Value", f"€{account['values'][i]:,.2f}")
+            with b:
+                if example:
+                    paid = example["initial"] * example["entry_weights"][i]
+                    st.metric("Initially invested", f"€{paid:,.2f}")
+                else:
+                    st.metric("Current weight", pct(plan["current_weights"][i],1) if total else "—")
     st.markdown('<div class="horizon-line" aria-hidden="true"></div>', unsafe_allow_html=True)
     left, right = st.columns([1.2, 1], gap="large")
     with left:
@@ -196,13 +228,13 @@ def overview(request):
         st.subheader("Your next contribution")
         st.write(f"How to invest **€{account['monthly']:,.2f}** towards your target mix.")
         for h, amount in zip(HOLDINGS, plan["buys"]):
-            st.markdown(f'<div class="purchase-row"><span>{h["short"]}</span><strong>€{amount:,.2f}</strong></div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="purchase-row"><span>{h["short"]}<br><small>ISIN {h["isin"]}</small></span><strong>€{amount:,.2f}</strong></div>', unsafe_allow_html=True)
         st.caption("New money goes towards underweight ETFs. No sales or orders are placed.")
     if len(account["snapshots"]) > 1:
-        st.subheader("Your recorded portfolio value")
+        st.subheader("Example portfolio history" if example else "Your recorded portfolio value")
         history = pd.DataFrame({"Date": [s["date"] for s in account["snapshots"]], "Portfolio value (€)": [sum(s["values"]) for s in account["snapshots"]]}).set_index("Date")
         chart(history, "account_history")
-        st.caption("Saved balance snapshots include deposits and withdrawals; this is account value, not an investment return.")
+        st.caption("Illustrative daily values, including the entry cost; no additional contributions are included." if example else "Saved balance snapshots include deposits and withdrawals; this is account value, not an investment return.")
 
 
 def invest_page(request):
@@ -477,7 +509,6 @@ def methodology_page(prices, repairs, fetched, fingerprint):
         st.link_button("Open live app", "https://horizon-portfolio-lab-dk.streamlit.app/")
         for member in MEMBERS:
             st.write(member)
-        st.write("AI assistance: Codex was used to implement the app and adapt the interface. Financial logic is loaded directly from the supplied notebook. The group remains responsible for validating the results and updating its AI disclosure.")
         if fingerprint:
             st.caption(f"Data retrieved (UTC): {fetched}")
             st.code(fingerprint, language=None)
@@ -521,6 +552,24 @@ if page == "Performance":
             market_data.clear()
             st.rerun()
 
+# Seed only a new/untouched account; never overwrite manually saved balances.
+existing_account = st.session_state.get("account")
+needs_example = existing_account is None or (
+    not existing_account.get("snapshots") and existing_account.get("updated") is None
+    and not any(existing_account.get("values", [])))
+if page in ("Portfolio", "Invest") and needs_example:
+    try:
+        with st.spinner("Loading your November investment example…"):
+            if prices is None:
+                prices, repairs, fetched, fingerprint = market_data(notebook_fingerprint())
+            st.session_state["account"] = load_november_example(prices)
+    except Exception:
+        logging.getLogger(__name__).exception("Illustrative portfolio initialization failed")
+        st.info("The November example could not be loaded. You can enter balances manually or retry the data download.")
+        if st.button("Retry November example"):
+            market_data.clear()
+            st.rerun()
+
 if page == "Portfolio":
     overview(request)
 elif page == "Invest":
@@ -540,6 +589,6 @@ elif page == "Performance":
 else:
     holdings_page(None, request)
     account_backup()
-with st.expander("Information and disclosures"):
-    methodology_page(prices, repairs, fetched, fingerprint)
-st.markdown('<div class="group-footer">Horizon · Capital at risk. Historical performance does not guarantee future results.</div>', unsafe_allow_html=True)
+if page == "Holdings":
+    with st.expander("Information and disclosures"):
+        methodology_page(prices, repairs, fetched, fingerprint)

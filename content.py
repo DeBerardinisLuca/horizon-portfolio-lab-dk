@@ -34,7 +34,7 @@ FREQUENCIES = {"Annual": "A", "Semiannual": "S", "Quarterly": "Q", "Monthly": "M
 LIMITATIONS = [
     ("A fully invested equity portfolio", "Substantial losses are possible. The long horizon in the client profile does not remove equity risk."),
     ("Historical proxies", "The funds proposed for the client are different from several backtest ETFs. Early small caps use a daily-rebalanced 60/40 proxy mix."),
-    ("Lump sum versus monthly saving", "The simulation invests once at the beginning. It does not model the client's monthly contributions, personal taxes or currency hedging."),
+    ("Lump sum versus monthly saving", "The full-sample backtest starts with one investment. The PAC and November account examples are separate simulations. Personal taxes and currency hedging are not modeled."),
     ("Data adjustments", "The notebook removes one-day price spikes and interpolates gaps in EUR/USD. These are retrospective data repairs, separate from the calendar-based allocation rule."),
     ("Currency and overlap", "EUR is the backtest reporting currency. An ETF traded in EUR can still have foreign-currency exposure. The Europe satellite overlaps with the World core."),
     ("Historical evidence", "The simulation describes this historical sample. It does not promise future returns or demonstrate the absence of selection bias."),

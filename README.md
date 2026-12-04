@@ -181,3 +181,24 @@ target weights; the older Word prose's approximate 48% uses different rounded
 inputs and should be aligned. All risk measures still come from the explicitly
 marked shared extension because the received Part C notebook does not include
 a final Person D risk-analysis section.
+
+## November investor example and interface cleanup
+
+Fresh sessions start with an explicitly illustrative EUR 100 investment requested
+on 1 November 2026, entered at the first available trading close on 2 November.
+The original target weights, initial transaction cost and original backtest
+function value it through the last available sample date, 30 November. No extra
+contributions are added to this example. Market values use strategy proxies;
+client fund names and ISINs describe the intended sleeves, not live client-fund
+quotes or broker positions. Per-fund investment amounts, current values and
+daily example history appear on Portfolio. Targets can change prospectively
+without retroactively rewriting the example's actual entry allocation.
+
+Manual account updates replace the example and start a separate personal balance
+history. Existing saved manual balances are never overwritten. Validated backups
+retain illustrative metadata so a restored example stays labelled correctly.
+
+ISINs appear in investment cards, balance entry, contribution suggestions and
+purchase-plan CSVs. The repeated information section appears only in Holdings.
+The requested AI paragraph and risk footer were removed from the app interface;
+the notebook and this repository retain the project's AI-use disclosure.
