@@ -16,7 +16,7 @@ import streamlit as st
 
 from content import FREQUENCIES, HOLDINGS, LIMITATIONS, MEMBERS, PROXIES
 from engine import (baseline, data_fingerprint, evaluate_scenario, load_market_data, reconcile, validate_request,
-                    contribution_plan, simulate_contributions, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint, client_holdings, regional_exposure, load_november_example)
+                    contribution_plan, simulate_contributions, savings_money_weighted_return, investment_analytics, validate_account, calculation_namespace, evaluate_comparison, compare_risk_metrics, notebook_fingerprint, client_holdings, regional_exposure, load_november_example)
 
 HOLDINGS = client_holdings(HOLDINGS)
 
@@ -360,7 +360,7 @@ def results_page(comparison, prices):
 def risk_comparison(comparison):
     st.subheader("Sharpe, alpha, beta and information ratio")
     try:
-        risk=compare_risk_metrics(comparison,euro_rates())
+        risk=compare_risk_metrics(comparison,euro_rates(notebook_fingerprint()))
     except Exception:
         logging.getLogger(__name__).exception("EUR risk comparison failed")
         st.info("EUR rate analysis is unavailable. Sharpe, alpha, beta and information ratio are not estimated from missing data.")
@@ -380,7 +380,7 @@ def risk_comparison(comparison):
     st.caption("Cards show the customized strategy. The table compares all three on the same window.")
     formatted=risk.metrics.copy().astype(object)
     for measure in formatted.index:
-        formatted.loc[measure]=risk.metrics.loc[measure].map(lambda v:"—" if pd.isna(v) else pct(v) if measure in ("Annualized average return","Alpha (annualized)") else f"{v:.3f}")
+        formatted.loc[measure]=risk.metrics.loc[measure].map(lambda v:"—" if pd.isna(v) else pct(v) if measure in ("Annualized average return","Annualized volatility","Alpha (annualized)","Tracking error (annualized)") else f"{v:.3f}")
     st.dataframe(formatted,width="stretch")
     with st.expander("Rolling risk · 60-month windows"):
         if risk.beta.empty:
@@ -392,13 +392,13 @@ def risk_comparison(comparison):
             chart(risk.alpha,"rolling_alpha",percent=True)
     with st.expander("Risk measure assumptions"):
         st.write("Sharpe uses monthly excess returns and is annualized ×√12. Alpha and beta use portfolio and benchmark excess returns; alpha is annualized ×12 and beta is not annualized. Information ratio uses active returns and is annualized ×√12. The benchmark’s information ratio against itself is undefined.")
-        st.write("EUR proxy: OECD/FRED 3-month euro-area interbank rate, annual percent ÷100 ÷12. This proxy includes bank credit risk. Missing monthly rates are never extrapolated.")
-        st.link_button("EUR rate source · OECD / FRED","https://fred.stlouisfed.org/series/IR3TIB01EZM156N")
+        st.write("EUR overnight proxy: ECB €STR from October 2019; EONIA minus 8.5 basis points before that date. Daily rates are compounded ACT/360 and applied from their publication date, one business day later, exactly as in the final notebook.")
+        st.link_button("EUR rate source · European Central Bank","https://data.ecb.europa.eu")
     st.download_button("Download risk comparison",risk.metrics.to_csv().encode(),"horizon_risk_comparison.csv","text/csv")
 
 
 @st.cache_data(show_spinner=False, ttl=86400)
-def euro_rates():
+def euro_rates(notebook_revision):
     return calculation_namespace()["load_euro_rates"]()
 
 
@@ -421,7 +421,7 @@ def additional_charts(result, prices, request):
     st.write("Compare a regular savings plan with the same contributions invested in MSCI ACWI.")
     a,b=st.columns(2)
     with a:
-        initial=st.number_input("Initial investment (€)",min_value=0.,max_value=1e9,value=1000.,step=100.,format="%.2f")
+        initial=st.number_input("Initial investment (€)",min_value=0.,max_value=1e9,value=0.,step=100.,format="%.2f")
     with b:
         monthly=st.number_input("Monthly investment (€)",min_value=0.,max_value=1e9,value=float(account_state()["monthly"]),step=10.,format="%.2f")
     pac=simulate_contributions(prices,request,initial,monthly,benchmark_cost_bps=baseline()["cost_bps"])
@@ -431,7 +431,13 @@ def additional_charts(result, prices, request):
         with col:
             st.metric(label,f"€{value:,.2f}")
     chart(pac,"pac_account")
-    st.caption("Historical account values, not forecasts. Payments arrive at month-end after that day’s return. Initial and scheduled rebalancing costs apply to the selected strategy; the benchmark retains its original entry cost. Monthly purchases assume no broker fee and fractional units. No taxes. Deposits are included in account values.")
+    st.caption("Final-notebook PAC: contributions are invested at the start of each month, net of the stated trading cost, and earn that month’s strategy return. Contributions follow current portfolio weights. Default: €0 initially and €100 monthly. The buy-only planner on Invest is a separate allocation tool. Fractional units; no taxes. Account values include deposits.")
+    if initial == 0 and monthly > 0:
+        cols=st.columns(2)
+        for col,label,name in zip(cols,["Portfolio money-weighted return","MSCI ACWI money-weighted return"],["Portfolio","MSCI ACWI"]):
+            value=savings_money_weighted_return(monthly,len(pac),final[name])
+            with col:
+                st.metric(label,pct(value) if pd.notna(value) else "—")
     st.download_button("Download PAC account history",pac.to_csv().encode(),"horizon_pac_history.csv","text/csv")
     with st.expander("Chart data for your records"):
         st.download_button("Download drawdowns",drawdown.to_csv().encode(),"horizon_drawdowns.csv","text/csv")

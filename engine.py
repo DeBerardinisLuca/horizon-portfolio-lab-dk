@@ -8,11 +8,13 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import requests
 
 ROOT = Path(__file__).resolve().parent
 NOTEBOOK_PATH = ROOT / "source_notebook.ipynb"
@@ -36,13 +38,20 @@ def calculation_namespace():
     """Load exactly the original parameter and function definitions."""
     ns = {"np": np, "pd": pd}
     exec(compile(cell_text("parameters"), "notebook:parameters", "exec"), ns)
-    for index in ("download", "prepare", "strategy", "summary"):
+    for index in ("download", "prepare", "strategy", "summary", "euro_rates", "performance", "savings"):
         tree = ast.parse(cell_text(index))
         functions = ast.Module(
             body=[node for node in tree.body if isinstance(node, ast.FunctionDef)],
             type_ignores=[],
         )
         exec(compile(functions, f"notebook:cell-{index}", "exec"), ns)
+    ns.update(StringIO=StringIO, requests=requests)
+    tree = ast.parse(cell_text("euro_rates"))
+    constants = {"ECB_API", "ESTR_SERIES", "EONIA_SERIES", "ESTR_START", "EONIA_TO_ESTR_SPREAD_PCT"}
+    assignments = [n for n in tree.body if isinstance(n, ast.Assign)
+                   and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                   and n.targets[0].id in constants]
+    exec(compile(ast.Module(body=assignments, type_ignores=[]), "notebook:rate-constants", "exec"), ns)
     for cell in notebook_source()["cells"]:
         if cell["cell_type"] == "code" and "horizon-investor" in cell.get("metadata", {}).get("tags", []):
             tree = ast.parse("".join(cell["source"]))
@@ -106,6 +115,9 @@ def evaluate_scenario(prices, request):
         "Portfolio": ns["summary"](daily["Portfolio"], bt["trades"]),
         "Benchmark": ns["summary"](daily["Benchmark"]),
     }
+    # Table 2 uses full calendar months, excluding the entry-only partial month.
+    for name in summaries:
+        summaries[name]["annualized volatility (monthly)"] = monthly[name].std() * np.sqrt(12)
     # The chart starts at exactly 1; entry costs remain in absolute wealth/metrics.
     chart = wealth / wealth.iloc[0]
     no_cost = ns["run_backtest"](prices, weights, freq=request["frequency"], tc_bps=0)
@@ -199,10 +211,18 @@ def compare_risk_metrics(comparison, risk_free):
     for label, result in [("Original strategy", comparison.original), ("Customized strategy", comparison.custom)]:
         _, _, rolling, measures = ns["investment_analytics"](
             result.daily, result.monthly.loc[index], result.wealth, risk_free)
-        stats[label] = measures["Portfolio"]
+        rf = risk_free.reindex(index.to_period("M")).copy()
+        rf.index = index
+        rf.name = "Risk-free"
+        table = ns["performance_table"](result.monthly.loc[index], result.daily, rf)
+        table = table.rename(index={"Beta (not annualized)":"Beta"})
+        selected = ["Annualized average return", "Annualized volatility", "Sharpe ratio",
+                    "Alpha (annualized)", "t-stat of alpha", "Beta",
+                    "Tracking error (annualized)", "Information ratio"]
+        stats[label] = table.loc[selected,"Portfolio"]
         betas[label] = rolling["Beta"]
         alphas[label] = rolling["Alpha (annualized)"]
-    stats["MSCI ACWI"] = measures["Benchmark"]
+    stats["MSCI ACWI"] = table.loc[selected,"Benchmark (MSCI ACWI)"]
     return SimpleNamespace(metrics=pd.DataFrame(stats), beta=pd.DataFrame(betas),
                            alpha=pd.DataFrame(alphas), start=index[0], end=index[-1],
                            observations=len(index), full_sample=len(index) == len(periods))
@@ -213,15 +233,34 @@ def contribution_plan(values, target, budget, fee=0):
 
 
 def simulate_contributions(prices, request, initial, monthly, benchmark_cost_bps=None):
+    """Use the final notebook's start-of-month PAC and trade-cost convention."""
     request = validate_request(request)
     ns = calculation_namespace()
-    weights = dict(zip(ns["WEIGHTS"], request["weights"]))
-    result = ns["simulate_contributions"](prices, weights, request["frequency"], request["cost_bps"], initial, monthly)
-    if benchmark_cost_bps is not None and benchmark_cost_bps != request["cost_bps"]:
-        benchmark_request = validate_request({**request, "cost_bps": benchmark_cost_bps})
-        comparator = ns["simulate_contributions"](prices, weights, request["frequency"], benchmark_request["cost_bps"], initial, monthly)
-        result["MSCI ACWI"] = comparator["MSCI ACWI"]
+    initial, monthly = float(initial), float(monthly)
+    if not np.isfinite([initial, monthly]).all() or min(initial, monthly) < 0:
+        raise ValueError("Initial and monthly investments must be finite and nonnegative.")
+    scenario = evaluate_scenario(prices, request)
+    benchmark_cost = request["cost_bps"] if benchmark_cost_bps is None else benchmark_cost_bps
+    comparator = evaluate_scenario(prices, {**baseline(), "cost_bps": benchmark_cost})
+    index = scenario.monthly.index
+    result = pd.DataFrame(index=index)
+    for name, result_name, evaluated, cost in [
+        ("Portfolio", "Portfolio", scenario, request["cost_bps"]),
+        ("Benchmark", "MSCI ACWI", comparator, benchmark_cost)]:
+        result[result_name] = ns["monthly_savings_path"](evaluated.monthly[name], monthly, cost)
+        result[result_name] += initial * evaluated.wealth[name].reindex(index, method="ffill")
+    result["Contributed"] = initial + monthly * np.arange(1, len(index) + 1)
     return result
+
+
+def savings_money_weighted_return(contribution, n_months, final_value):
+    if contribution <= 0 or final_value <= 0:
+        return np.nan
+    from scipy.optimize import brentq
+    ns = calculation_namespace()
+    ns["brentq"] = brentq
+    return ns["money_weighted_return"](contribution, n_months, final_value)
+
 
 
 def investment_analytics(result, risk_free=None):
