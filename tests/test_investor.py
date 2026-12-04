@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from engine import (baseline, calculation_namespace, contribution_plan, evaluate_scenario,
-                    simulate_contributions, validate_account)
+                    simulate_contributions, validate_account, load_november_example)
 
 class InvestorTests(unittest.TestCase):
     def test_known_buy_only_correction_and_exact_capital(self):
@@ -72,6 +72,33 @@ class InvestorTests(unittest.TestCase):
         self.assertEqual(len(rolling),41);self.assertTrue((dd<=0).all().all())
         with self.assertRaises(ValueError):
             ns['investment_analytics'](monthly,monthly,wealth,rf.iloc[:-1])
+
+    def test_november_example_entry_cash_and_valuation(self):
+        dates=pd.bdate_range('2026-10-28','2026-11-30')
+        cols=list(calculation_namespace()['WEIGHTS'])+['Benchmark']
+        prices=pd.DataFrame(1.,index=dates,columns=cols)
+        account=load_november_example(prices)
+        self.assertEqual(account['example']['requested_start'],'2026-11-01')
+        self.assertEqual(account['example']['entry_date'],'2026-11-02')
+        self.assertEqual(account['updated'],'2026-11-30')
+        self.assertEqual(account['cost_basis'],100.)
+        self.assertAlmostEqual(sum(account['values']),99.9)
+        np.testing.assert_allclose(account['values'],np.array([.6,.15,.15,.1])*99.9)
+        self.assertEqual(account,validate_account(account))
+        # Entry is at the Nov 2 close; earlier prices cannot alter the account.
+        prices.loc[:'2026-10-30']*=3
+        self.assertEqual(load_november_example(prices),account)
+        prices.iloc[-1]*=2
+        self.assertAlmostEqual(sum(load_november_example(prices)['values']),199.8)
+
+    def test_example_backup_rejects_corrupted_entry_metadata(self):
+        cols=list(calculation_namespace()['WEIGHTS'])+['Benchmark']
+        prices=pd.DataFrame(1.,index=pd.bdate_range('2026-10-30','2026-11-30'),columns=cols)
+        account=load_november_example(prices)
+        for change in ({'initial':-1},{'initial':101},{'entry_date':'2026-11-03'},
+                       {'entry_weights':[.6,.2,.2,.1]}):
+            with self.assertRaises(ValueError):
+                validate_account({**account,'example':{**account['example'],**change}})
 
     def test_backup_rejects_nonfinite_and_inconsistent_data(self):
         a={'schema':1,'values':[100,0,0,0],'cost_basis':90,'monthly':100,
